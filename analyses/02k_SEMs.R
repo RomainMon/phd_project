@@ -93,13 +93,8 @@ data %>%
 ## How many observations per UMMP ?
 data %>% 
   dplyr::group_by(UMMPs) %>% 
-  dplyr::summarise(n=dplyr::n())
-
-# How many MS observations per UMMP ?
-data %>% 
-  dplyr::group_by(ms, UMMPs) %>% 
   dplyr::summarise(n=dplyr::n()) %>% 
-  dplyr::arrange(UMMPs)
+  dplyr::arrange(n)
 
 ## How many polygamy events per group ?
 # Reproductive events across groups
@@ -108,7 +103,6 @@ table(data$ms, data$Group)
 prop.table(table(data$ms, data$Group), margin=1)
 # Proportions by groups
 prop.table(table(data$ms, data$Group), margin=2)
-# How many
 
 # How many groups were monitored?
 data %>% dplyr::summarise(n_obs = dplyr::n(),
@@ -129,7 +123,7 @@ prop.table(table(data$ms, data$Season_start), margin=2)
 table(data$ms, data$UMMPs)
 # Proportions by MS
 prop.table(table(data$ms, data$UMMPs), margin=1)
-# Proportions by groups
+# Proportions by UMMPs
 prop.table(table(data$ms, data$UMMPs), margin=2)
 
 
@@ -161,7 +155,7 @@ boxplot(data$effort_group ~ data$Group)
 anova = aov(data$effort_group ~ data$Group)
 summary(anova)
 
-### Does MA vary with the sampling effort ?
+### Does sampling effort vary with MS?
 data %>% 
   dplyr::group_by(ms) %>% 
   dplyr::summarise(mean_eff = mean(effort_group),
@@ -201,9 +195,9 @@ data %>% dplyr::group_by(UMMPs, Group) %>%
   dplyr::summarise(n = dplyr::n(), n_poly = sum(ms == "Polygamy"), prop = round(n_poly / n, 2), .groups = "drop") %>%
   dplyr::arrange(UMMPs, dplyr::desc(prop)) %>% print(n = Inf)
 
-# Is RV different after accounting for age and females? (fragment as fixed effect)
+# Is RV different after accounting for age? (fragment as fixed effect)
 data %>% dplyr::mutate(RV = UMMPs == "Rio Vermelho") %>%
-  glmmTMB(ms_binary ~ RV + age_mating_dom + n_females + (1 | Group), data = ., family = binomial) %>% summary()
+  glmmTMB(ms_binary ~ RV + age_mating_dom + (1 | Group), data = ., family = binomial) %>% summary()
 
 ### Does floater density vary with sampling effort (UMMP)?
 plot(data$effort_ummp, data$dens_floaters)
@@ -388,8 +382,11 @@ age_d = data %>%
   dplyr::select(Group, Season, UMMPs, age_mating_dom, age_class, ms)
 
 # Observations and groups per class
+# Occurrences
 table(age_d$ms, age_d$age_class)
+# Proportions in rows
 prop.table(table(age_d$ms, age_d$age_class), margin=1)
+# Proportions in columns
 prop.table(table(age_d$ms, age_d$age_class), margin=2)
 age_d %>% dplyr::group_by(age_class) %>%
   dplyr::summarise(n_obs = dplyr::n(), n_groups = dplyr::n_distinct(Group),
@@ -407,26 +404,35 @@ age_d %>% dplyr::group_by(Group) %>% dplyr::filter(dplyr::n_distinct(age_class) 
 d2 = data %>%
   dplyr::filter(!is.na(age_mating_dom), !is.na(n_females), !is.na(GS_total)) %>%
   dplyr::mutate(Group = factor(Group),
+                # Computation of a continuous time variable 
                 year_c = Season_start - mean(Season_start),
                 age_62P = age_mating_dom >= 62) %>% 
   dplyr::select(Group, UMMPs, ms, ms_binary, 
-                n_females, n_helpers,
+                n_females, n_helpers, GS_total,
                 Season_start, year_c, 
                 age_mating_dom, age_62P)
 cor(d2$age_mating_dom, d2$year_c)  # how correlated are age and year?
 
-# Linear relationship
+# Null model
 null = glm(ms_binary ~ 1, data = d2, family = binomial)
+# Linear models
 age_glm_0 = glm(ms_binary ~ age_mating_dom, data = d2, family = binomial)
 age_glm_1 = glm(ms_binary ~ age_mating_dom + year_c, data = d2, family = binomial)
 age_glm_2 = glm(ms_binary ~ age_mating_dom + year_c + n_helpers, data = d2, family = binomial)
+age_glm_3 = glm(ms_binary ~ age_mating_dom + year_c + n_females, data = d2, family = binomial)
+age_glm_4 = glm(ms_binary ~ age_mating_dom + year_c + GS_total, data = d2, family = binomial)
+# Linear model with categorical age
 ageF_glm = glm(ms_binary ~ age_62P + year_c + n_helpers, data = d2, family = binomial)
+# Linear GLMM
 age_glmm = glmmTMB(ms_binary ~ age_mating_dom + year_c + n_helpers + (1 | Group), data = d2, family = binomial, REML=TRUE)
+# GAMM
 age_gam_0 = mgcv::gam(ms_binary ~ s(age_mating_dom), data = d2, family = binomial, method = "REML")
 age_gam_1 = mgcv::gam(ms_binary ~ s(age_mating_dom) + n_helpers, data = d2, family = binomial, method = "REML")
 age_gamm = mgcv::gam(ms_binary ~ s(age_mating_dom) + n_helpers + s(Group, bs = "re"), data = d2, family = binomial, method = "REML")
-fit_seg = segmented(age_glm, seg.Z = ~age_mating_dom, psi = 10)
-MuMIn::AICc(null, age_glm_0, age_glm_1, age_glm_2, ageF_glm, age_glmm, age_gam_0, age_gam_1, age_gamm, fit_seg) %>% 
+# Segmented regression
+fit_seg = segmented(age_glm_0, seg.Z = ~age_mating_dom, psi = 10)
+MuMIn::AICc(null, age_glm_0, age_glm_1, age_glm_2, age_glm_3, age_glm_4,
+            ageF_glm, age_glmm, age_gam_0, age_gam_1, age_gamm, fit_seg) %>% 
   dplyr::arrange(AICc)
 
 # GAM
@@ -438,7 +444,7 @@ summary(age_gam_0)$s.table
 plot(age_gam_0, select = 1, shade = TRUE)
 
 # Breakpoint
-davies.test(age_glm, seg.Z = ~age_mating_dom)
+davies.test(age_glm_0, seg.Z = ~age_mating_dom)
 
 # Differences across models
 anova(age_glm_0, age_glm_1)
@@ -449,7 +455,7 @@ anova(age_glm_0, age_gamm)
 anova(age_glm_0, fit_seg)
 
 # Summary
-summary(age_glm_2)
+summary(age_glm_4)
 # The effect of age holds when including the year and the number of helpers
 
 #### Adult females in groups with ONE reproductive female ----
@@ -497,10 +503,13 @@ ggplot(dplyr::filter(data, !is.na(mean_days.year_supp)),
 supp_d = data %>% 
   dplyr::select(ms, ms_binary,
                 mean_days.month_supp, mean_days.year_supp, 
-                Season_start)
+                Season_start) %>% 
+  na.omit()
+table(supp_d$ms)
 tapply(supp_d$mean_days.year_supp, supp_d$ms, mean)
-mod_supp = glm(ms_binary ~ mean_days.year_supp + (1 | Season_start), data = supp_d, family = binomial)
+mod_supp = glmmTMB(ms_binary ~ mean_days.year_supp + (1 | Season_start), data = supp_d, family = binomial)
 summary(mod_supp)
+boxplot(supp_d$mean_days.year_supp ~ supp_d$ms)
 
 #### Density of floaters -----
 # Correlation between densities and area
@@ -545,6 +554,10 @@ table(inf_d$n_infants_per_F_cat)
 table(inf_d$n_infants_per_F_cat, inf_d$ms)
 table(inf_d$litter_surv_cat)
 table(inf_d$litter_surv_cat, inf_d$ms)
+# Proportions (in rows)
+prop.table(table(inf_d$litter_surv_cat, inf_d$ms), margin=1)
+# Proportions (in columns)
+prop.table(table(inf_d$litter_surv_cat, inf_d$ms), margin=2)
 boxplot(inf_d$litter_surv_1y ~ inf_d$ms)
 
 
@@ -586,7 +599,7 @@ data %>% dplyr::arrange(dplyr::desc(dens_floaters_M)) %>%
 
 ##### Zeros ----
 data %>%
-  tidyr::pivot_longer(c(n_floaters_M, dens_floaters_M), names_to = "variable", values_to = "value") %>%
+  tidyr::pivot_longer(c(n_floaters_M), names_to = "variable", values_to = "value") %>%
   dplyr::group_by(variable) %>%
   dplyr::summarise(n = sum(!is.na(value)), n_zero = sum(value == 0, na.rm = TRUE),
                    pct_zero = round(100 * n_zero / n, 1))
@@ -614,9 +627,10 @@ ggplot(data, aes(dens_floaters_M)) +
 vars_rel = c("age_mating_dom", 
              "dens_floaters_M", 
              "n_floaters_M", 
-             "dPC", 
-             "n_glt_patch", 
-             "n_adult_M_patch")
+             "enn_m", 
+             "sex_ratio_patch", 
+             "n_immigrants",
+             "n_immigrants_M")
 data %>% dplyr::select(ms_binary, dplyr::all_of(vars_rel)) %>%
   tidyr::pivot_longer(-ms_binary, names_to = "variable", values_to = "value") %>%
   dplyr::filter(!is.na(value), !is.na(ms_binary)) %>%
@@ -1104,7 +1118,7 @@ subset = data %>%
                 Group, 
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
-  dplyr::filter(dens_floaters_M < 1.5) %>% 
+  dplyr::filter(dens_floaters_M < 1.5) %>% # Outliers
   dplyr::mutate(Group = factor(Group),
                 enn_scale = scale(enn_m),
                 Season_start = factor(Season_start))
@@ -1238,6 +1252,8 @@ subset = data %>%
                 dens_floaters_M,
                 age_mating_dom,
                 n_helpers,
+                n_females,
+                GS_total,
                 enn_m, 
                 Group, 
                 Season_start) %>%
@@ -1249,11 +1265,14 @@ subset = data %>%
 
 # Response variable
 glmm.hp::detect_glm_family(subset$n_helpers)
+glmm.hp::detect_glm_family(subset$n_females)
+glmm.hp::detect_glm_family(subset$GS_total)
+
 
 ##### SEM
 mod9 = psem(
   glmmTMB(dens_floaters_M ~ enn_scale + (1 | Season_start), data = subset, family = gaussian),
-  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_helpers + (1 | Group), data = subset, family = binomial),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + GS_total + (1 | Group), data = subset, family = binomial),
   data = subset
 )
 
@@ -1721,7 +1740,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N immigrants M -----
+#### N immigrants -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1794,7 +1813,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N immigrants M + GS -----
+#### N immigrants + GS -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1837,6 +1856,146 @@ piecewiseSEM:::plot.psem(
   layout = "tree"
 )
 
+
+#### N immigrants + sex ratio -----
+# Data
+subset = data %>%
+  dplyr::select(ms_binary, 
+                n_floaters_M,
+                dens_floaters_M,
+                age_mating_dom,
+                n_immigrants,
+                n_immigrants_M,
+                n_immigrants_F,
+                n_adults,
+                n_females,
+                n_males,
+                sex_ratio,
+                enn_m, 
+                Group, 
+                Season_start) %>%
+  na.omit() %>%  # same rows in every submodel
+  dplyr::mutate(Group = factor(Group),
+                enn_scale = scale(enn_m),
+                age_log = log(age_mating_dom),
+                Season_start = factor(Season_start))
+
+
+## Variable distribution
+glmm.hp::detect_glm_family(subset$sex_ratio)
+
+##### SEM
+mod21 = psem(
+  glmmTMB(dens_floaters_M ~ enn_scale + (1 | Season_start), data = subset, family = gaussian),
+  glmmTMB(n_immigrants_M ~ sex_ratio + enn_scale + (1 | Season_start), data = subset, family = poisson),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + (1 | Group), data = subset, family = binomial),
+  data = subset
+)
+
+##### Summary
+summary(mod21, conserve=TRUE)
+
+##### Plot
+piecewiseSEM:::plot.psem(
+  piecewiseSEM::as.psem(mod21),
+  node_attrs = data.frame(shape = "rectangle", color = "black", fillcolor = "grey"),
+  layout = "tree"
+)
+
+
+#### N immigrants + sex ratio -----
+# Data
+subset = data %>%
+  dplyr::select(ms_binary, 
+                n_floaters_M,
+                dens_floaters_M,
+                age_mating_dom,
+                n_immigrants,
+                n_immigrants_M,
+                n_immigrants_F,
+                n_adults,
+                n_females,
+                n_males,
+                sex_ratio,
+                sex_ratio_patch,
+                enn_m, 
+                Group, 
+                Season_start) %>%
+  na.omit() %>%  # same rows in every submodel
+  dplyr::mutate(Group = factor(Group),
+                enn_scale = scale(enn_m),
+                age_log = log(age_mating_dom),
+                Season_start = factor(Season_start))
+
+
+## Variable distribution
+glmm.hp::detect_glm_family(subset$sex_ratio_patch)
+
+##### SEM
+mod22 = psem(
+  glmmTMB(dens_floaters_M ~ enn_scale + sex_ratio_patch + (1 | Season_start), data = subset, family = gaussian),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + (1 | Group), data = subset, family = binomial),
+  data = subset
+)
+
+##### Summary
+summary(mod22)
+
+##### Plot
+piecewiseSEM:::plot.psem(
+  piecewiseSEM::as.psem(mod22),
+  node_attrs = data.frame(shape = "rectangle", color = "black", fillcolor = "grey"),
+  layout = "tree"
+)
+
+
+#### Best model without outliers -----
+# Data
+subset = data %>%
+  dplyr::select(ms_binary, 
+                n_floaters_M,
+                dens_floaters_M,
+                age_mating_dom,
+                n_immigrants,
+                n_immigrants_M,
+                n_immigrants_F,
+                n_adults,
+                n_females,
+                n_males,
+                sex_ratio,
+                sex_ratio_patch,
+                enn_m, 
+                Group, 
+                Season_start) %>%
+  na.omit() %>%  # same rows in every submodel
+  dplyr::filter(dens_floaters_M < 1.5) %>% # Outliers
+  dplyr::mutate(Group = factor(Group),
+                enn_scale = scale(enn_m),
+                age_log = log(age_mating_dom),
+                Season_start = factor(Season_start))
+
+
+## Variable distribution
+glmm.hp::detect_glm_family(subset$sex_ratio_patch)
+
+##### SEM
+best_mod = psem(
+  glmmTMB(dens_floaters_M ~ enn_scale + sex_ratio_patch + (1 | Season_start), data = subset, family = gaussian),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + (1 | Group), data = subset, family = binomial),
+  data = subset
+)
+
+##### Summary
+summary(best_mod)
+
+##### Plot
+piecewiseSEM:::plot.psem(
+  piecewiseSEM::as.psem(best_mod),
+  node_attrs = data.frame(shape = "rectangle", color = "black", fillcolor = "grey"),
+  layout = "tree"
+)
+
+
 ### Model comparison -----
 mods = list(
   "ENN + n floaters" = mod1,
@@ -1847,7 +2006,7 @@ mods = list(
   "ENN + n floaters M + RE"= mod6,
   "ENN + prop floaters M + RE"= mod7,
   "ENN + dens floaters M + age + RE" = mod8,
-  "ENN + dens floaters M + age + n helpers + RE" = mod9,
+  "ENN + dens floaters M + age + group size + RE" = mod9,
   "ENN + dens floaters M + age + n inf per F + RE" = mod10,
   "ENN + dens floaters M + age + litter survival + RE" = mod11,
   "ENN + dens floaters M + age + dens GLT + RE" = mod12,
@@ -1858,7 +2017,10 @@ mods = list(
   "ENN + dens floaters M + age + male turnover + RE" = mod17,
   "ENN + dens floaters M + age + lambda + supp + RE" = mod18,
   "ENN + dens floaters M + age + n immigrants + RE" = mod19,
-  "ENN + dens floaters M + age + n immigrants + n adults + RE" = mod20
+  "ENN + dens floaters M + age + n immigrants + n adults + RE" = mod20,
+  "ENN + dens floaters M + age + n immigrants M + sex ratio + RE" = mod21,
+  "ENN + dens floaters M + age + n immigrants M + sex ratio patch + RE" = mod22,
+  "ENN + dens floaters M (- outliers) + age + n immigrants M + sex ratio patch + RE" = best_mod
   )
 
 # Get statistics from SEMs
@@ -1945,7 +2107,19 @@ davies.test(g, seg.Z = ~ dens_floaters_M)
 
 
 ### Plots ----
-m = glmmTMB(ms_binary ~ age_mating_dom + dens_floaters_M + (1 | Group), data = d, family = binomial)
+# Complete cases only
+d = data %>%
+  dplyr::select(ms_binary, 
+                age_mating_dom, 
+                dens_floaters_M, 
+                n_immigrants_M,
+                Group, 
+                Season_start) %>%
+  dplyr::filter(dens_floaters_M < 1.5) %>% # Outliers
+  na.omit() %>% 
+  as.data.frame() 
+
+m = glmmTMB(ms_binary ~ age_mating_dom + dens_floaters_M + n_immigrants_M + (1 | Group), data = d, family = binomial)
 
 # Odds ratios with 95% CI
 broom.mixed::tidy(m, effects = "fixed", exponentiate = TRUE, conf.int = TRUE)
@@ -1959,6 +2133,8 @@ x50_age; x50_dens
 # Curves (the other variable is held at its mean by default)
 pred_age  = ggpredict(m, terms = "age_mating_dom [all]")
 pred_dens = ggpredict(m, terms = "dens_floaters_M [all]")
+pred_immi = ggpredict(m, terms = "n_immigrants_M [all]")
+
 
 p_age = ggplot(pred_age, aes(x, predicted)) +
   geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.2, fill="orange") +
@@ -1974,7 +2150,14 @@ p_dens = ggplot(pred_dens, aes(x, predicted)) +
   labs(x = "Male floater density (ind/km²)", y = "P(polygamy)") +
   theme_classic()
 
-p_age; p_dens
+p_immi = ggplot(pred_immi, aes(x, predicted)) +
+  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.2, fill = "orange") +
+  geom_line(linewidth = 1) +
+  geom_jitter(data = d, aes(n_immigrants_M, ms_binary), height = 0.03, width = 0.02, alpha = 0.5, color="black") +
+  labs(x = "Number of male immigrants", y = "P(polygamy)") +
+  theme_classic()
+
+p_age; p_dens; p_immi
 
 # With threshold values
 threshold_age  = 61.8 # months
@@ -1988,149 +2171,6 @@ p_age_thr; p_dens_thr
 
 
 ### OLD MODELS -----
-
-#### Turnover + GS ----
-# Data
-subset = data %>%
-  dplyr::select(ms_binary,
-                dens_floaters,
-                dens_floaters_M,
-                age_mating_dom,
-                adult_turnover,
-                n_adults,
-                n_males,
-                n_females,
-                GS_total,
-                enn_m,
-                area_km2,
-                Group, 
-                Season_start) %>%
-  na.omit() %>%  # same rows in every submodel
-  dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
-                age_log = log(age_mating_dom),
-                Season_start = factor(Season_start))
-
-# Polygamy events
-table(subset$ms_binary)
-
-# Response variable
-glmm.hp::detect_glm_family(subset$n_adults)
-glmm.hp::detect_glm_family(subset$n_males)
-glmm.hp::detect_glm_family(subset$n_females)
-glmm.hp::detect_glm_family(subset$GS_total)
-
-##### Path diagram
-# Path diagram tested here:
-#                         N adults (X4) ->
-# Patch isolation (X1) -> floaters (Y1) -> turnover (Y2) -> mating system (Y3)
-# Patch area (X2)      ->
-#                                  Age dom. females (X3) -> 
-
-##### SEM
-mod18 = psem(
-  glmmTMB(dens_floaters_M ~ enn_scale + area_km2 + (1 | Season_start), data = subset, family = gaussian),
-  glmmTMB(adult_turnover ~ dens_floaters_M + n_adults + (1 | Season_start), data = subset, family = gaussian),
-  glm(ms_binary ~ adult_turnover + age_log, data = subset, family = binomial),
-  data = subset
-)
-
-##### Summary
-summary(mod18)
-
-##### Plot
-piecewiseSEM:::plot.psem(
-  piecewiseSEM::as.psem(mod18),
-  node_attrs = data.frame(shape = "rectangle", color = "black", fillcolor = "grey"),
-  layout = "tree"
-)
-
-#### Age + sex-ratio ----
-# Data
-subset = data %>%
-  dplyr::select(ms_binary,
-                age_mating_dom,
-                sex_ratio,
-                Group, 
-                Season_start) %>%
-  na.omit() %>%  # same rows in every submodel
-  dplyr::mutate(Group = factor(Group),
-                age_log = log(age_mating_dom),
-                Season_start = factor(Season_start))
-
-# Polygamy events
-table(subset$ms_binary)
-
-# Response variable
-glmm.hp::detect_glm_family(subset$sex_ratio)
-
-##### Path diagram
-# Path diagram tested here:
-# Age dom. females (X1) -> mating system (Y2)
-#        Sex ratio (X2) ->
-
-##### SEM
-mod24 = psem(
-  glm(ms_binary ~ age_log + sex_ratio, data = subset, family = binomial),
-  data = subset
-)
-
-##### Summary
-summary(mod24)
-
-##### Plot
-piecewiseSEM:::plot.psem(
-  piecewiseSEM::as.psem(mod24),
-  node_attrs = data.frame(shape = "rectangle", color = "black", fillcolor = "grey"),
-  layout = "tree"
-)
-
-
-#### Age + sex-ratio + floaters ----
-# Data
-subset = data %>%
-  dplyr::select(ms_binary,
-                age_mating_dom,
-                sex_ratio,
-                dPC,
-                area_km2,
-                dens_floaters_M,
-                Group, 
-                Season_start) %>%
-  na.omit() %>%  # same rows in every submodel
-  dplyr::mutate(Group = factor(Group),
-                age_log = log(age_mating_dom),
-                Season_start = factor(Season_start))
-
-# Polygamy events
-table(subset$ms_binary)
-
-# Response variable
-glmm.hp::detect_glm_family(subset$sex_ratio)
-
-##### Path diagram
-# Path diagram tested here:
-#                                    Age dom. females (X1) -> 
-#        Isolation (X2) -> Floaters (Y1) -> Sex ratio (Y2) -> Mating system (Y3)
-#             Area (X3) ->
-
-##### SEM
-mod25 = psem(
-  glmmTMB(dens_floaters_M ~ dPC + area_km2 + (1 | Season_start), data = subset, family = gaussian),
-  glm(sex_ratio ~ dens_floaters_M, data = subset, family = gaussian),
-  glm(ms_binary ~ age_log + sex_ratio, data = subset, family = binomial),
-  data = subset
-)
-
-##### Summary
-summary(mod25)
-
-##### Plot
-piecewiseSEM:::plot.psem(
-  piecewiseSEM::as.psem(mod25),
-  node_attrs = data.frame(shape = "rectangle", color = "black", fillcolor = "grey"),
-  layout = "tree"
-)
 
 #### Zero inflation ----
 # Data
