@@ -179,6 +179,14 @@ boxplot(data$effort_group ~ data$UMMPs)
 anova = aov(data$effort_group ~ data$UMMPs)
 summary(anova)
 
+# Proportions of polygyny considering only group-year observations with >2 adult females
+data %>% 
+  dplyr::group_by(UMMPs) %>% 
+  dplyr::filter(n_females >= 2) %>% 
+  dplyr::count(ms) %>% 
+  # Proportions per patch
+  dplyr::mutate(prop = n/sum(n))
+
 # Is the excess of events in RV just effort?
 # Table per fragment
 data %>% dplyr::group_by(UMMPs) %>%
@@ -196,8 +204,11 @@ data %>% dplyr::group_by(UMMPs, Group) %>%
   dplyr::arrange(UMMPs, dplyr::desc(prop)) %>% print(n = Inf)
 
 # Is RV different after accounting for age? (fragment as fixed effect)
-data %>% dplyr::mutate(RV = UMMPs == "Rio Vermelho") %>%
-  glmmTMB(ms_binary ~ RV + age_mating_dom + (1 | Group), data = ., family = binomial) %>% summary()
+data %>% 
+  dplyr::mutate(RV = UMMPs == "Rio Vermelho") %>%
+  glmmTMB(ms_binary ~ RV + age_mating_dom + (1 | Group), 
+          data = ., family = binomial) %>% 
+  summary()
 
 ### Does floater density vary with sampling effort (UMMP)?
 plot(data$effort_ummp, data$dens_floaters)
@@ -455,6 +466,8 @@ anova(age_glm_0, age_gamm)
 anova(age_glm_0, fit_seg)
 
 # Summary
+summary(fit_seg)
+summary(age_gam_0)
 summary(age_glm_4)
 # The effect of age holds when including the year and the number of helpers
 
@@ -502,13 +515,26 @@ ggplot(dplyr::filter(data, !is.na(mean_days.year_supp)),
 # Across mating systems
 supp_d = data %>% 
   dplyr::select(ms, ms_binary,
+                age_mating_dom,
+                n_adults,
+                area_km2,
                 mean_days.month_supp, mean_days.year_supp, 
                 Season_start) %>% 
   na.omit()
 table(supp_d$ms)
 tapply(supp_d$mean_days.year_supp, supp_d$ms, mean)
-mod_supp = glmmTMB(ms_binary ~ mean_days.year_supp + (1 | Season_start), data = supp_d, family = binomial)
-summary(mod_supp)
+
+# Is the MS varying with supplementation?
+mod_supp_0 = glmmTMB(ms_binary ~ 1 + (1 | Season_start), data = supp_d, family = binomial, REML=TRUE)
+mod_supp_1 = glmmTMB(ms_binary ~ mean_days.year_supp + (1 | Season_start), data = supp_d, family = binomial, REML=TRUE)
+mod_supp_2 = glmmTMB(ms_binary ~ mean_days.year_supp + age_mating_dom + (1 | Season_start), data = supp_d, family = binomial, REML=TRUE)
+mod_supp_3 = glmmTMB(ms_binary ~ mean_days.year_supp + age_mating_dom + n_adults + (1 | Season_start), data = supp_d, family = binomial, REML=TRUE)
+mod_supp_4 = glmmTMB(ms_binary ~ mean_days.year_supp + area_km2 + (1 | Season_start), data = supp_d, family = binomial, REML=TRUE)
+
+# AIC comparison
+MuMIn::AICc(mod_supp_0, mod_supp_1, mod_supp_2, mod_supp_3, mod_supp_4) %>% 
+  dplyr::arrange(AICc)
+summary(mod_supp_1)
 boxplot(supp_d$mean_days.year_supp ~ supp_d$ms)
 
 #### Density of floaters -----
@@ -533,13 +559,22 @@ ggplot(data, aes(effort_ummp, n_floaters_M)) +
 # If zeros happen at low sampling effort, they may be false zeros
 
 
-#### Litter survival ----- 
+#### Reproductive output ----- 
 
 ### At the group level
+hist(data$n_infants)
 hist(data$n_inf_perF)
 hist(data$litter_surv_1y)
 
 inf_d = data %>% 
+  dplyr::select(Group, 
+                Season_start,
+                n_infants,
+                n_infants_surv_1y,
+                n_inf_perF,
+                litter_surv_1y,
+                ms,
+                ms_binary) %>% 
   dplyr::mutate(n_infants_per_F_cat = dplyr::case_when(
     n_inf_perF == 1 ~ "1",
     n_inf_perF > 1 & n_inf_perF <= 2 ~ "1-2",
@@ -550,23 +585,57 @@ inf_d = data %>%
     litter_surv_1y > 0.5 & litter_surv_1y < 1 ~ "50-99%",
     litter_surv_1y <= 0.5 ~ "<50%",
     TRUE ~ NA))
-table(inf_d$n_infants_per_F_cat)
 table(inf_d$n_infants_per_F_cat, inf_d$ms)
-table(inf_d$litter_surv_cat)
 table(inf_d$litter_surv_cat, inf_d$ms)
 # Proportions (in rows)
 prop.table(table(inf_d$litter_surv_cat, inf_d$ms), margin=1)
 # Proportions (in columns)
 prop.table(table(inf_d$litter_surv_cat, inf_d$ms), margin=2)
+
+## Number of infants 
+# Models
+boxplot(inf_d$n_infants ~ inf_d$ms)
+mod_repro_0 = glmmTMB(n_infants ~ 1 + (1 | Group), data=inf_d, family=poisson, REML=TRUE)
+mod_repro_1 = glmmTMB(n_infants ~ ms_binary + (1 | Group), data=inf_d, family=poisson, REML=TRUE)
+MuMIn::AICc(mod_repro_0, mod_repro_1) %>% dplyr::arrange(AICc)
+summary(mod_repro_1)
+
+## Number of infants per female
+# Models
+glmm.hp::detect_glm_family(inf_d$n_inf_perF)
+boxplot(inf_d$n_inf_perF ~ inf_d$ms)
+mod_repro_0 = glmmTMB(n_inf_perF ~ 1 + (1 | Group), data=inf_d, family=gaussian, REML=TRUE)
+mod_repro_1 = glmmTMB(n_inf_perF ~ ms_binary + (1 | Group), data=inf_d, family=gaussian, REML=TRUE)
+MuMIn::AICc(mod_repro_0, mod_repro_1) %>% dplyr::arrange(AICc)
+summary(mod_repro_1)
+
+## Infant survival
+# Models
 boxplot(inf_d$litter_surv_1y ~ inf_d$ms)
+tapply(inf_d$litter_surv_1y, inf_d$ms, mean)
 
+# Creation of the combined variable
+inf_d = inf_d %>% 
+  dplyr::mutate(n_infants_dead_1y = n_infants-n_infants_surv_1y)
+inf_d$y = cbind(inf_d$n_infants_surv_1y, inf_d$n_infants_dead_1y)
 
-# At the female level
+# GLMMs
+mod_repro_0 = glmmTMB(y ~ 1 + (1 | Group), data=inf_d, family=binomial, REML=TRUE)
+mod_repro_1 = glmmTMB(y ~ ms_binary + (1 | Group), data=inf_d, family=binomial, REML=TRUE)
+MuMIn::AICc(mod_repro_0, mod_repro_1) %>% dplyr::arrange(AICc)
+summary(mod_repro_1)
+performance::icc(mod_repro_1)
+
+### At the female level
 # Dominant vs subordinate females
 fem = readr::read_csv(here::here("outputs", "data", "glt", "repro_females.csv")) %>%
   dplyr::inner_join(dplyr::select(data, Group, Season, ms), by = c("Group", "Season")) %>%
   dplyr::filter(ms == "Polygamy", Status %in% c("ALF", "SUB"), !is.na(n_infants_surv_1y), n_infants > 0)
+
+# Number of dom. and subordinate females
 dplyr::count(fem, Status)
+
+# Litter survival by female status
 boxplot(fem$n_infants_surv_1y ~ fem$Status)
 mod_inf_surv = glmmTMB(cbind(n_infants_surv_1y, n_infants - n_infants_surv_1y) ~ Status + (1 | Group) + (1 | GLT), data = fem, family = binomial)
 summary(mod_inf_surv)
@@ -670,6 +739,21 @@ m_int = glm(ms_binary ~ age_mating_dom * n_females, data = int, family = binomia
 anova(m_add, m_int, test = "LRT")
 AIC(m_add, m_int)
 
+##### Zero inflation -----
+zi = data %>% 
+  dplyr::select(n_floaters_M, enn_m, Season_start) %>% 
+  dplyr::mutate(enn_scale = scale(enn_m))
+# Is zero-inflation needed?
+f_poisson = glmmTMB(n_floaters_M ~ enn_scale + (1 | Season_start),
+                    ziformula = ~ 0, data = zi, family = poisson)
+f_nb = glmmTMB(n_floaters_M ~ enn_scale + (1 | Season_start),
+               ziformula = ~ 0, data = zi, family = nbinom2,
+               control = glmmTMBControl(optimizer = optim, optArgs = list(method="BFGS")))
+f_zinb = update(f_nb, ziformula = ~ 1)
+MuMIn::AICc(f_poisson, f_nb, f_zinb)
+
+# Check for zero-inflation
+performance::check_zeroinflation(f_poisson)
 
 ### SEMs ----
 # Documentation:
@@ -1176,7 +1260,6 @@ piecewiseSEM:::plot.psem(
 subset = data %>%
   dplyr::select(ms_binary, 
                 n_floaters_M,
-                n_adult_M_patch,
                 dens_floaters_M,
                 prop_floaters_M,
                 enn_m, 
@@ -1190,7 +1273,7 @@ subset = data %>%
 ##### SEM
 mod7 = psem(
   glmmTMB(prop_floaters_M ~ enn_scale + (1 | Season_start),
-          weights = n_adult_M_patch, data = subset, family = binomial),
+          weights = n_floaters_M, data = subset, family = binomial),
   glmmTMB(ms_binary ~ prop_floaters_M + (1 | Group), data = subset, family = binomial),
   data = subset
 )
@@ -1345,6 +1428,8 @@ subset = data %>%
                 n_infants,
                 n_infants_surv_1y,
                 litter_surv_1y,
+                n_helpers,
+                n_adults,
                 enn_m, 
                 Group, 
                 Season_start) %>%
@@ -1352,7 +1437,8 @@ subset = data %>%
   dplyr::mutate(Group = factor(Group),
                 enn_scale = scale(enn_m),
                 age_log = log(age_mating_dom),
-                Season_start = factor(Season_start))
+                Season_start = factor(Season_start)) 
+
 
 ## Response variable
 glmm.hp::detect_glm_family(subset$n_infants)
@@ -1362,7 +1448,7 @@ glmm.hp::detect_glm_family(subset$litter_surv_1y)
 mod11 = psem(
   glmmTMB(dens_floaters_M ~ enn_scale + (1 | Season_start), data = subset, family = gaussian),
   glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + (1 | Group), data = subset, family = binomial),
-  glm(litter_surv_1y ~ ms_binary, data = subset, family = binomial(link="logit"), weights = n_infants),
+  glmmTMB(litter_surv_1y ~ ms_binary + age_mating_dom + (1 | Group), weights = n_infants, data = subset, family = binomial),
   data = subset
 )
 
@@ -1857,7 +1943,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N immigrants + sex ratio -----
+#### N immigrants + group sex ratio -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1887,13 +1973,13 @@ glmm.hp::detect_glm_family(subset$sex_ratio)
 ##### SEM
 mod21 = psem(
   glmmTMB(dens_floaters_M ~ enn_scale + (1 | Season_start), data = subset, family = gaussian),
-  glmmTMB(n_immigrants_M ~ sex_ratio + enn_scale + (1 | Season_start), data = subset, family = poisson),
+  glmmTMB(n_immigrants_M ~ dens_floaters_M + sex_ratio + enn_scale + (1 | Season_start), data = subset, family = poisson),
   glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + (1 | Group), data = subset, family = binomial),
   data = subset
 )
 
 ##### Summary
-summary(mod21, conserve=TRUE)
+summary(mod21)
 
 ##### Plot
 piecewiseSEM:::plot.psem(
@@ -1903,7 +1989,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N immigrants + sex ratio -----
+#### N immigrants + patch sex ratio -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1949,6 +2035,138 @@ piecewiseSEM:::plot.psem(
 )
 
 
+#### N immigrants + n infants -----
+# Data
+subset = data %>%
+  dplyr::select(ms_binary, 
+                n_floaters_M,
+                dens_floaters_M,
+                age_mating_dom,
+                n_immigrants,
+                n_immigrants_M,
+                n_immigrants_F,
+                n_adults,
+                n_females,
+                n_males,
+                sex_ratio,
+                sex_ratio_patch,
+                enn_m,
+                n_infants,
+                Group, 
+                Season_start) %>%
+  na.omit() %>%  # same rows in every submodel
+  dplyr::mutate(Group = factor(Group),
+                enn_scale = scale(enn_m),
+                age_log = log(age_mating_dom),
+                Season_start = factor(Season_start))
+
+
+## Variable distribution
+glmm.hp::detect_glm_family(subset$n_infants)
+
+##### SEM
+mod23 = psem(
+  glmmTMB(dens_floaters_M ~ enn_scale + sex_ratio_patch + (1 | Season_start), data = subset, family = gaussian),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + (1 | Group), data = subset, family = binomial),
+  glm(n_infants ~ ms_binary, data = subset, family = poisson),
+  data = subset
+)
+
+##### Summary
+summary(mod23)
+
+##### Plot
+piecewiseSEM:::plot.psem(
+  piecewiseSEM::as.psem(mod23),
+  node_attrs = data.frame(shape = "rectangle", color = "black", fillcolor = "grey"),
+  layout = "tree"
+)
+
+
+#### N immigrants + n GLT -----
+# Data
+subset = data %>%
+  dplyr::select(ms_binary, 
+                n_floaters_M,
+                dens_floaters_M,
+                age_mating_dom,
+                n_immigrants,
+                n_immigrants_M,
+                n_immigrants_F,
+                n_glt_patch,
+                dens_glt,
+                n_adults,
+                n_females,
+                n_males,
+                sex_ratio,
+                sex_ratio_patch,
+                enn_m,
+                n_infants,
+                Group, 
+                Season_start) %>%
+  na.omit() %>%  # same rows in every submodel
+  dplyr::mutate(Group = factor(Group),
+                enn_scale = scale(enn_m),
+                age_log = log(age_mating_dom),
+                Season_start = factor(Season_start))
+
+## Response variable
+glmm.hp::detect_glm_family(subset$n_immigrants)
+
+##### SEM
+mod24 = psem(
+  glmmTMB(n_immigrants_M ~ n_males + dens_floaters_M + (1 | Season_start), data = subset, family = poisson),
+  glmmTMB(dens_floaters_M ~ enn_scale + (1 | Season_start), data = subset, family = gaussian),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + (1 | Group), data = subset, family = binomial),
+  data = subset
+)
+
+##### Summary
+summary(mod24)
+
+##### Plot
+piecewiseSEM:::plot.psem(
+  piecewiseSEM::as.psem(mod24),
+  node_attrs = data.frame(shape = "rectangle", color = "black", fillcolor = "grey"),
+  layout = "tree"
+)
+
+#### Zero inflation on densities ----
+# Data
+subset = data %>%
+  dplyr::select(ms_binary, 
+                n_floaters_M,
+                dens_floaters_M,
+                age_mating_dom,
+                n_immigrants,
+                n_immigrants_M,
+                n_immigrants_F,
+                n_adults,
+                n_females,
+                n_males,
+                sex_ratio,
+                sex_ratio_patch,
+                enn_m,
+                n_infants,
+                Group, 
+                Season_start) %>%
+  na.omit() %>%  # same rows in every submodel
+  dplyr::mutate(Group = factor(Group),
+                enn_scale = scale(enn_m),
+                age_log = log(age_mating_dom),
+                Season_start = factor(Season_start))
+
+
+# DENSITY: continuous with zeros -> Tweedie (a point mass at 0 + positive values)
+mod25 = psem(
+  glmmTMB(dens_floaters_M ~ enn_scale + sex_ratio_patch + (1 | Season_start), data = subset, family = tweedie(link = "log")),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + (1 | Group), data = subset, family = binomial),
+  data = subset
+)
+
+#### Summary
+summary(mod25)
+
 #### Best model without outliers -----
 # Data
 subset = data %>%
@@ -1981,7 +2199,7 @@ glmm.hp::detect_glm_family(subset$sex_ratio_patch)
 ##### SEM
 best_mod = psem(
   glmmTMB(dens_floaters_M ~ enn_scale + sex_ratio_patch + (1 | Season_start), data = subset, family = gaussian),
-  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + (1 | Group), data = subset, family = binomial),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants + (1 | Group), data = subset, family = binomial),
   data = subset
 )
 
@@ -2020,7 +2238,10 @@ mods = list(
   "ENN + dens floaters M + age + n immigrants + n adults + RE" = mod20,
   "ENN + dens floaters M + age + n immigrants M + sex ratio + RE" = mod21,
   "ENN + dens floaters M + age + n immigrants M + sex ratio patch + RE" = mod22,
-  "ENN + dens floaters M (- outliers) + age + n immigrants M + sex ratio patch + RE" = best_mod
+  "ENN + dens floaters M + age + n immigrants M + sex ratio patch + n infants + RE" = mod23,
+  "ENN + dens floaters M + age + n immigrants M + sex ratio patch + n adults M + RE" = mod24,
+  "ENN + dens floaters M (ZI) + age + n immigrants M + sex ratio patch + n infants + RE" = mod25,
+  "ENN + dens floaters M (- outliers) + age + n immigrants + sex ratio patch + RE" = best_mod
   )
 
 # Get statistics from SEMs
@@ -2167,52 +2388,3 @@ p_age_thr  = p_age  + geom_vline(xintercept = threshold_age,  linetype = "dashed
 p_dens_thr = p_dens + geom_vline(xintercept = threshold_dens, linetype = "dashed", colour = "red3")
 
 p_age_thr; p_dens_thr
-
-
-
-### OLD MODELS -----
-
-#### Zero inflation ----
-# Data
-subset = data %>%
-  dplyr::select(ms_binary,
-                age_mating_dom,
-                dPC,
-                area_km2,
-                n_floaters_M,
-                dens_floaters_M,
-                Group, 
-                Season_start) %>%
-  na.omit() %>%  # same rows in every submodel
-  dplyr::mutate(Group = factor(Group),
-                age_log = log(age_mating_dom),
-                Season_start = factor(Season_start))
-
-# Is zero-inflation needed? Compare on the count
-f_poisson = glmmTMB(n_floaters_M ~ dPC + area_km2 + (1 | Season_start),
-                    ziformula = ~ 0, data = subset, family = poisson)
-f_nb = glmmTMB(n_floaters_M ~ dPC + area_km2 + (1 | Season_start),
-               ziformula = ~ 0, data = subset, family = nbinom2,
-               control = glmmTMBControl(optimizer = optim, optArgs = list(method="BFGS")))
-f_zinb = update(f_nb, ziformula = ~ 1)
-MuMIn::AICc(f_poisson, f_nb, f_zinb)
-performance::check_zeroinflation(f_nb)
-performance::check_zeroinflation(f_poisson)
-
-# COUNTS: zero-inflated negative binomial (conditional part = counts, zi part = excess zeros)
-mod31 = psem(
-  glmmTMB(n_floaters_M ~ dPC + area_km2 + (1 | Season_start),
-          ziformula = ~ 1, data = subset, family = poisson),
-  glm(ms_binary ~ age_log + n_floaters_M, data = subset, family = binomial),
-  data = subset
-)
-summary(mod31)
-
-# DENSITY: continuous with zeros -> Tweedie (a point mass at 0 + positive values)
-mod32 = psem(
-  glmmTMB(dens_floaters_M ~ dPC + area_km2 + (1 | Season_start),
-          data = subset, family = tweedie(link = "log")),
-  glm(ms_binary ~ age_log + dens_floaters_M, data = subset, family = binomial),
-  data = subset
-)
-summary(mod32)
