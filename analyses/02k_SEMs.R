@@ -575,6 +575,7 @@ inf_d = data %>%
                 litter_surv_1y,
                 ms,
                 ms_binary) %>% 
+  dplyr::mutate(litter_surv_1y = n_infants_surv_1y / n_infants) %>% 
   dplyr::mutate(n_infants_per_F_cat = dplyr::case_when(
     n_inf_perF == 1 ~ "1",
     n_inf_perF > 1 & n_inf_perF <= 2 ~ "1-2",
@@ -742,7 +743,7 @@ AIC(m_add, m_int)
 ##### Zero inflation -----
 zi = data %>% 
   dplyr::select(n_floaters_M, enn_m, Season_start) %>% 
-  dplyr::mutate(enn_scale = scale(enn_m))
+  dplyr::mutate(enn_scale = as.numeric(scale(enn_m)))
 # Is zero-inflation needed?
 f_poisson = glmmTMB(n_floaters_M ~ enn_scale + (1 | Season_start),
                     ziformula = ~ 0, data = zi, family = poisson)
@@ -769,7 +770,7 @@ subset = data %>%
     enn_m
   )) %>% 
   dplyr::mutate(enn_log = log(enn_m+1),
-                enn_scale = scale(enn_m))
+                enn_scale = as.numeric(scale(enn_m)))
 
 # Distributions
 hist(subset$enn_m)
@@ -980,7 +981,7 @@ subset = data %>%
                 n_floaters_M_perF,
                 enn_m) %>%
   na.omit() %>%  # same rows in every submodel
-  dplyr::mutate(enn_scale = scale(enn_m))
+  dplyr::mutate(enn_scale = as.numeric(scale(enn_m)))
 
 # Response variable
 glmm.hp::detect_glm_family(subset$n_floaters_M)
@@ -1052,7 +1053,7 @@ subset = data %>%
                   .keep_all = TRUE) %>% # REMOVE DUPLICATES (for the autocorrelative structure)
   dplyr::mutate(Group = factor(Group),
                 UMMPs = factor(UMMPs),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 enn_log = log(enn_m+1),
                 Season_start = factor(Season_start))
 
@@ -1141,7 +1142,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 Season_start = factor(Season_start))
 
 ##### SEM
@@ -1204,7 +1205,7 @@ subset = data %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::filter(dens_floaters_M < 1.5) %>% # Outliers
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 Season_start = factor(Season_start))
 
 ##### SEM
@@ -1235,7 +1236,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 Season_start = factor(Season_start))
 
 ##### SEM
@@ -1258,22 +1259,21 @@ piecewiseSEM:::plot.psem(
 #### Proportion of floaters -----
 # Data
 subset = data %>%
-  dplyr::select(ms_binary, 
-                n_floaters_M,
-                dens_floaters_M,
-                prop_floaters_M,
-                enn_m, 
-                Group, 
-                Season_start) %>%
-  na.omit() %>%  # same rows in every submodel
+  dplyr::select(ms_binary, n_floaters, n_floaters_M, enn_m, Group, Season_start) %>%
+  na.omit() %>%
+  dplyr::filter(n_floaters > 0) %>%                          # the proportion is undefined without floaters
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
-                Season_start = factor(Season_start))
+                Season_start = factor(Season_start),
+                enn_scale = as.numeric(scale(enn_m)),
+                prop_floaters_M = n_floaters_M / n_floaters) %>%  # exact, NOT the rounded column
+  as.data.frame()
+
+nrow(subset); table(subset$ms_binary) # rows with zero floaters are gone: check the events left
 
 ##### SEM
 mod7 = psem(
   glmmTMB(prop_floaters_M ~ enn_scale + (1 | Season_start),
-          weights = n_floaters_M, data = subset, family = binomial),
+          weights = n_floaters, data = subset, family = binomial),
   glmmTMB(ms_binary ~ prop_floaters_M + (1 | Group), data = subset, family = binomial),
   data = subset
 )
@@ -1301,7 +1301,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1342,7 +1342,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1386,7 +1386,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1419,26 +1419,20 @@ piecewiseSEM:::plot.psem(
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
-                n_floaters_M,
-                dens_floaters_M,
+                dens_floaters_M, 
                 age_mating_dom,
-                n_helpers,
-                n_males,
-                n_inf_perF,
-                n_infants,
+                n_infants, 
                 n_infants_surv_1y,
-                litter_surv_1y,
-                n_helpers,
-                n_adults,
                 enn_m, 
                 Group, 
-                Season_start) %>%
-  na.omit() %>%  # same rows in every submodel
+                Season_start) %>% 
+  na.omit() %>%
+  dplyr::filter(n_infants > 0, n_infants_surv_1y <= n_infants) %>%
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
-                age_log = log(age_mating_dom),
-                Season_start = factor(Season_start)) 
-
+                Season_start = factor(Season_start),
+                enn_scale = as.numeric(scale(enn_m)),
+                litter_surv_1y = n_infants_surv_1y / n_infants) %>%
+  as.data.frame()
 
 ## Response variable
 glmm.hp::detect_glm_family(subset$n_infants)
@@ -1448,7 +1442,8 @@ glmm.hp::detect_glm_family(subset$litter_surv_1y)
 mod11 = psem(
   glmmTMB(dens_floaters_M ~ enn_scale + (1 | Season_start), data = subset, family = gaussian),
   glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + (1 | Group), data = subset, family = binomial),
-  glmmTMB(litter_surv_1y ~ ms_binary + age_mating_dom + (1 | Group), weights = n_infants, data = subset, family = binomial),
+  glmmTMB(litter_surv_1y ~ ms_binary + age_mating_dom + (1 | Group),
+          data = subset, family = ordbeta()),
   data = subset
 )
 
@@ -1480,7 +1475,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1547,7 +1542,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1586,7 +1581,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1625,7 +1620,7 @@ subset = data %>%
                 ms) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start),
                 supp_cat = factor(supp_cat))
@@ -1725,7 +1720,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1762,7 +1757,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1800,7 +1795,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1844,7 +1839,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1921,7 +1916,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -1962,7 +1957,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -2009,7 +2004,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -2056,7 +2051,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -2106,7 +2101,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -2152,7 +2147,7 @@ subset = data %>%
                 Season_start) %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -2188,7 +2183,7 @@ subset = data %>%
   na.omit() %>%  # same rows in every submodel
   dplyr::filter(dens_floaters_M < 1.5) %>% # Outliers
   dplyr::mutate(Group = factor(Group),
-                enn_scale = scale(enn_m),
+                enn_scale = as.numeric(scale(enn_m)),
                 age_log = log(age_mating_dom),
                 Season_start = factor(Season_start))
 
@@ -2328,63 +2323,140 @@ davies.test(g, seg.Z = ~ dens_floaters_M)
 
 
 ### Plots ----
-# Complete cases only
-d = data %>%
+#### SEMs----
+# Function
+plot_sem = function(mod, labels = NULL) {
+  ct = coefs(mod, standardize.type = "latent.linear")
+  nm = unique(c(ct$Predictor, ct$Response))
+  lab = if (is.null(labels)) nm else dplyr::coalesce(unname(labels[nm]), nm)
+  stars = as.character(cut(ct$P.Value, c(-Inf, .001, .01, .05, Inf), labels = c("***", "**", "*", "ns")))
+  p_txt = ifelse(ct$P.Value < 0.001, "p < 0.001", sprintf("p = %.3f", ct$P.Value))
+  
+  ndf = create_node_df(n = length(nm), label = lab, shape = "box", style = "filled",
+                       fillcolor = "grey92", color = "black", fontsize = 11,
+                       width = 1.3, height = 0.6, margin = 0.08)
+  edf = create_edge_df(from = match(ct$Predictor, nm), to = match(ct$Response, nm),
+                       label = sprintf("β = %.2f %s\n%s", ct$Std.Estimate, stars, p_txt),
+                       penwidth = 1 + 5 * abs(ct$Std.Estimate),
+                       color = ifelse(ct$Std.Estimate > 0, "#2a9d8f", "#c1121f"),
+                       style = ifelse(ct$P.Value < 0.05, "solid", "dashed"), fontsize = 9)
+  create_graph(ndf, edf) %>%
+    add_global_graph_attrs("rankdir", "LR", "graph") %>%
+    add_global_graph_attrs("nodesep", "0.3", "graph") %>%
+    render_graph()
+}
+
+# Model to plot
+summary(best_mod)
+
+# Plot
+# Indicate labels
+plot_sem(best_mod,  
+         labels = c(enn_scale = "Isolation (ENN)", 
+                    dens_floaters_M = "Density of\nmale floaters",
+                    ms_binary = "Polygyny",
+                    sex_ratio_patch = "Patch sex-ratio",
+                    age_mating_dom = "Age of the dominant female",
+                    n_immigrants = "Number of immigrants"))
+
+
+#### Linear plots -----
+# Data
+subset = data %>%
   dplyr::select(ms_binary, 
-                age_mating_dom, 
-                dens_floaters_M, 
-                n_immigrants_M,
+                dens_floaters_M,
+                age_mating_dom,
+                n_immigrants,
+                sex_ratio_patch,
+                enn_m, 
                 Group, 
                 Season_start) %>%
+  na.omit() %>%  # same rows in every submodel
   dplyr::filter(dens_floaters_M < 1.5) %>% # Outliers
-  na.omit() %>% 
-  as.data.frame() 
+  dplyr::mutate(Group = factor(Group),
+                enn_scale = as.numeric(scale(enn_m)),
+                age_log = log(age_mating_dom),
+                Season_start = factor(Season_start))
 
-m = glmmTMB(ms_binary ~ age_mating_dom + dens_floaters_M + n_immigrants_M + (1 | Group), data = d, family = binomial)
+# Submodel to plot
+m = best_mod[[2]]
+
+# Logit scale
+logit = broom.mixed::tidy(m, effects = "fixed", conf.int = TRUE)
 
 # Odds ratios with 95% CI
-broom.mixed::tidy(m, effects = "fixed", exponentiate = TRUE, conf.int = TRUE)
-
-# X giving P(polygamy) = 50%, other variable at its mean
-b = glmmTMB::fixef(m)$cond
-x50_age  = -(b["(Intercept)"] + b["dens_floaters_M"] * mean(d$dens_floaters_M)) / b["age_mating_dom"]
-x50_dens = -(b["(Intercept)"] + b["age_mating_dom"]  * mean(d$age_mating_dom))  / b["dens_floaters_M"]
-x50_age; x50_dens
+or = broom.mixed::tidy(m, effects = "fixed", exponentiate = TRUE, conf.int = TRUE)
 
 # Curves (the other variable is held at its mean by default)
 pred_age  = ggpredict(m, terms = "age_mating_dom [all]")
-pred_dens = ggpredict(m, terms = "dens_floaters_M [all]")
-pred_immi = ggpredict(m, terms = "n_immigrants_M [all]")
 
+# LABEL
+var = "age_mating_dom"
+b0 = logit$estimate[logit$term == "(Intercept)"]
+b1 = logit$estimate[logit$term == var]
+o = or[or$term == var, ]
+p = logit$p.value[logit$term == var]
+lab = sprintf("logit(P) = %.2f %+.2f × x\nOR = %.2f [%.2f, %.2f], %s",
+              b0, b1, o$estimate, o$conf.low, o$conf.high,
+              ifelse(p < 0.05, "p < 0.05", sprintf("p = %.3f", p)))
 
+# Plot
 p_age = ggplot(pred_age, aes(x, predicted)) +
-  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.2, fill="orange") +
+  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.2, fill="black") +
   geom_line(linewidth = 1) +
-  geom_jitter(data = d, aes(age_mating_dom, ms_binary), height = 0.03, width = 0.5, alpha = 0.5, color="black") +
-  labs(x = "Age of dominant female (months)", y = "P(polygamy)") +
-  theme_classic()
-
-p_dens = ggplot(pred_dens, aes(x, predicted)) +
-  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.2, fill = "orange") +
-  geom_line(linewidth = 1) +
-  geom_jitter(data = d, aes(dens_floaters_M, ms_binary), height = 0.03, width = 0.02, alpha = 0.5, color="black") +
-  labs(x = "Male floater density (ind/km²)", y = "P(polygamy)") +
-  theme_classic()
-
-p_immi = ggplot(pred_immi, aes(x, predicted)) +
-  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.2, fill = "orange") +
-  geom_line(linewidth = 1) +
-  geom_jitter(data = d, aes(n_immigrants_M, ms_binary), height = 0.03, width = 0.02, alpha = 0.5, color="black") +
-  labs(x = "Number of male immigrants", y = "P(polygamy)") +
-  theme_classic()
-
-p_age; p_dens; p_immi
+  geom_jitter(data = subset, aes(age_mating_dom, ms_binary), height = 0.03, width = 0.5, alpha = 0.5, color="black") +
+  # annotate("text", x = -Inf, y = Inf, hjust = -0.05, vjust = 1.3, label = lab, size = 3.3) +
+  labs(x = "Age of dominant female (months)", y = "P(polygyny)") +
+  theme_classic(base_size = 14) +
+  theme(
+    # Axis titles
+    axis.title = element_text(size = 16, face = "bold"),
+    
+    # Axis tick labels
+    axis.text = element_text(size = 13, colour = "black"),
+    
+    # Plot title (if added)
+    plot.title = element_text(size = 18, face = "bold"),
+    
+    # Axis title spacing
+    axis.title.x = element_text(margin = margin(t = 10)),
+    axis.title.y = element_text(margin = margin(r = 10))
+  )
+p_age
 
 # With threshold values
 threshold_age  = 61.8 # months
-threshold_dens = 0.49 # ind/km²
-
 p_age_thr  = p_age  + geom_vline(xintercept = threshold_age,  linetype = "dashed", colour = "red3")
-p_dens_thr = p_dens + geom_vline(xintercept = threshold_dens, linetype = "dashed", colour = "red3")
+p_age_thr
 
-p_age_thr; p_dens_thr
+
+### Wrapping function
+plot_effect = function(m, var, xlab, dat, jitter_w = 0) {
+  tl = broom.mixed::tidy(m, effects = "fixed", conf.int = TRUE)                      # logit scale
+  to = broom.mixed::tidy(m, effects = "fixed", conf.int = TRUE, exponentiate = TRUE) # odds ratios
+  b0 = tl$estimate[tl$term == "(Intercept)"]
+  b1 = tl$estimate[tl$term == var]
+  o  = to[to$term == var, ]
+  p  = tl$p.value[tl$term == var]
+  lab = sprintf("logit(P) = %.2f %+.2f × x\nOR = %.2f [%.2f, %.2f], %s",
+                b0, b1, o$estimate, o$conf.low, o$conf.high,
+                ifelse(p < 0.001, "p < 0.001", sprintf("p = %.3f", p)))
+  
+  pred = ggpredict(m, terms = paste0(var, " [all]"))
+  ggplot(pred, aes(x, predicted)) +
+    geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.2) +
+    geom_line(linewidth = 1) +
+    geom_jitter(data = dat, aes(.data[[var]], ms_binary), inherit.aes = FALSE,
+                height = 0.03, width = jitter_w, alpha = 0.5) +
+    annotate("text", x = -Inf, y = Inf, hjust = -0.05, vjust = 1.3, label = lab, size = 3.3) +
+    labs(x = xlab, y = "P(polygyny)") +
+    theme_classic()
+}
+plot_effect(best_mod[[2]], "age_mating_dom", "Age of dominant female (months)", subset, jitter_w = 0.5)
+
+
+#### Export ----
+png(here("outputs", "plot", "Axis2", "SEM_age_dom_female_polygyny.png"),
+    width = 1800, height = 1300, res = 300, type = "cairo")
+print(p_age)
+dev.off()

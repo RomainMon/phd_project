@@ -19,6 +19,9 @@ library(patchwork)
 # GLT data
 load(here::here("outputs", "data", "glt", "data_clean_long_final4.RData"))
 
+#### Reproduction, polygyny -----
+repro_groups = readr::read_delim(here::here("outputs", "data", "glt", "repro_groups.csv"), delim = ",")
+
 #### Group locations -----
 # Group locations
 regions = sf::st_read(here::here("data", "geo", "APonchon", "GLT", "RegionsName.shp"))
@@ -446,6 +449,102 @@ ggplot2::ggplot(
       t = 10, r = 10, b = 30, l = 10
     )
   )
+dev.off()
+
+
+#### By group (REPROD DATA) -----
+# Lines = monitoring effort of each group (distinct observation dates per year, April-March)
+# Dots = group-seasons of the analysis, at their mating date; star = polygyny
+
+# 1. Group -> UMMP (one UMMP per group: the most frequent one)
+grp_ummp = repro_groups %>%
+  dplyr::count(Group, UMMPs) %>%
+  dplyr::group_by(Group) %>%
+  dplyr::slice_max(n, n = 1, with_ties = FALSE) %>%
+  dplyr::ungroup() %>%
+  dplyr::select(Group, UMMPs)
+
+# 2. Layout: UMMP blocks (largest sample on top), groups by first year inside each block
+yr = range(repro_groups$Season_start, na.rm = TRUE)       # set to NULL-based range to show all years
+ummp_order = repro_groups %>% dplyr::count(UMMPs, sort = TRUE) %>% dplyr::pull(UMMPs)
+gap = 0.8                                                  # vertical gap between UMMP blocks
+
+grp_tab = repro_groups %>%
+  dplyr::group_by(Group) %>%
+  dplyr::summarise(first_year = min(Season_start),
+                   n_poly = sum(ms %in% "Polygamy"), .groups = "drop") %>%
+  dplyr::left_join(grp_ummp, by = "Group") %>%
+  dplyr::mutate(blk = match(UMMPs, ummp_order)) %>%
+  dplyr::arrange(blk, first_year, Group) %>%
+  dplyr::mutate(y_raw = dplyr::row_number() + (blk - 1) * gap,
+                y = max(y_raw) - y_raw + 1)
+
+# 3. Brackets (one per UMMP), drawn on the right of the plot
+brk = grp_tab %>%
+  dplyr::group_by(UMMPs) %>%
+  dplyr::summarise(ymin = min(y) - 0.4, ymax = max(y) + 0.4,
+                   n_groups = dplyr::n(), n_poly = sum(n_poly), .groups = "drop") %>%
+  dplyr::mutate(ymid = (ymin + ymax) / 2,
+                lab = paste0(UMMPs, "\n", n_groups, " groups, ", n_poly, " polygyny"))
+
+# 4. Effort: distinct observation dates per group x year (Season_start = April y - March y+1)
+effort_gy = data.clean.final %>%
+  dplyr::filter(!is.na(Group), !is.na(DateObs)) %>%
+  dplyr::mutate(DateObs = as.Date(DateObs),
+                Season_start = dplyr::if_else(lubridate::month(DateObs) <= 3,
+                                              lubridate::year(DateObs) - 1, lubridate::year(DateObs))) %>%
+  dplyr::group_by(Group, Season_start) %>%
+  dplyr::summarise(n_dates = dplyr::n_distinct(DateObs), .groups = "drop") %>%
+  dplyr::filter(Group %in% grp_tab$Group, Season_start >= yr[1], Season_start <= yr[2]) %>%
+  dplyr::left_join(dplyr::select(grp_tab, Group, y), by = "Group")
+
+# 5. Group-seasons of the analysis, positioned at their mating date
+obs_pts = repro_groups %>%
+  dplyr::mutate(x_date = lubridate::decimal_date(as.Date(mating_date)),
+                status = dplyr::case_when(ms %in% "Polygamy" ~ "Polygyny",
+                                          ms %in% "Monogamy" ~ "Single breeder",
+                                          TRUE ~ "No breeding")) %>%
+  dplyr::left_join(dplyr::select(grp_tab, Group, y), by = "Group")
+
+# 6. Plot
+x_br = yr[2] + 1.6      # position of the brackets
+p_timeline = ggplot() +
+  geom_segment(data = effort_gy,
+               aes(x = Season_start + 0.25, xend = Season_start + 1.25, y = y, yend = y),
+               linewidth = 0.5,
+               colour = "grey35", 
+               lineend = "butt") +
+  geom_point(data = obs_pts, aes(x_date, y, shape = status, colour = status, size = status), stroke = 1) +
+  # brackets
+  geom_segment(data = brk, aes(y = ymin, yend = ymax), x = x_br, xend = x_br, linewidth = 0.7) +
+  geom_segment(data = brk, aes(y = ymin, yend = ymin), x = x_br - 0.25, xend = x_br, linewidth = 0.7) +
+  geom_segment(data = brk, aes(y = ymax, yend = ymax), x = x_br - 0.25, xend = x_br, linewidth = 0.7) +
+  geom_text(data = brk, aes(y = ymid, label = lab), x = x_br + 0.3, hjust = 0,
+            size = 3.6, lineheight = 0.9, fontface = "bold") +
+  # scale_linewidth_continuous(range = c(0.3, 2.2), name = "Observation dates\nper year") +
+  scale_shape_manual(values = c("Polygyny" = 8, "Single breeder" = 16, "No breeding" = 1), name = "Group-season") +
+  scale_colour_manual(values = c("Polygyny" = "red3", "Single breeder" = "black", "No breeding" = "grey50"),
+                      name = "Group-season") +
+  scale_size_manual(values = c("Polygyny" = 3.8, "Single breeder" = 1.6, "No breeding" = 1.6),
+                    name = "Group-season") +
+  scale_x_continuous(breaks = seq(yr[1], yr[2] + 1, by = 2)) +
+  scale_y_continuous(breaks = grp_tab$y, labels = grp_tab$Group, expand = expansion(add = 0.7)) +
+  coord_cartesian(xlim = c(yr[1], yr[2] + 1.5), clip = "off") +
+  labs(x = "Year", y = NULL,
+       title = "Monitoring effort and polygyny events by group") +
+  theme_minimal() +
+  theme(panel.grid.minor = element_blank(), 
+        panel.grid.major.y = element_blank(),
+        axis.text.y = element_text(size = 7),
+        plot.title = element_text(face = "bold", size = 14),
+        plot.margin = margin(t = 1, b = 1, l = 1, r = 4, unit = "cm"),   # room for the bracket labels
+        legend.position = "bottom")
+
+print(p_timeline)
+
+png(here("outputs", "plot", "Axis2", "GLT_polygyny_timeline.png"),
+    width = 2000, height = 1800, res = 300, type = "cairo")
+print(p_timeline)
 dev.off()
 
 #### By patch -----
