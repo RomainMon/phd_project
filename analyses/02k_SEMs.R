@@ -43,13 +43,17 @@ repro_groups = readr::read_delim(
   here::here("outputs", "data", "glt", "repro_groups.csv"),
   delim=",")
 
-### Data management ----
-#### Filter -----
+
+### 1. Which groups are more likely to show polygyny? ------
+
+#### Data management ----
 data = repro_groups %>% 
+  # REMOVE ZERO REPRODUCTION
   dplyr::filter(n_repro_females > 0) %>% 
+  # REMOVE DENSIT YOUTLIERS
+  # dplyr::filter(dens_floaters_M < 1.5) %>% 
   dplyr::select(-season_assumed)
 
-#### Variables -----
 data = data %>% 
   # Mutate supplementation as a categorical variable
   dplyr::mutate(supp_cat = dplyr::case_when(
@@ -75,12 +79,11 @@ data = data %>%
   dplyr::mutate(
     n_helpers = pmax(n_adults - n_repro_females, 0)
   )
-poly = dplyr::filter(data, ms == "Polygamy")
 
-### Data exploration -----
+#### Data exploration -----
 str(data)
 
-#### Sampling effort -----
+##### Sampling effort -----
 ### How many observations?
 data %>% 
   dplyr::summarise(n=dplyr::n())
@@ -216,7 +219,7 @@ mod_floaters = glmmTMB(n_floaters ~ effort_ummp + (1 | UMMPs), data=data, family
 summary(mod_floaters)
 
 
-#### Monogamy vs polygamy ------
+##### Monogamy vs polygamy ------
 # Statistical summary across predictors
 vars = c("age_mating_dom",
          "GS_total", "n_adults", 
@@ -252,7 +255,7 @@ data %>%
   dplyr::arrange(p_wilcox) %>% 
   print(n=30)
 
-#### Profile of the UMMPs ------
+##### Profile of the UMMPs ------
 # Patch metrics vary by year: mean (and range) per UMMPs over the seasons of the dataset
 data %>%
   dplyr::group_by(UMMPs) %>%
@@ -266,7 +269,7 @@ data %>%
   dplyr::arrange(dplyr::desc(area_km2_mean)) %>%
   print(n = Inf, width = Inf)
 
-#### Correlations and VIF ----
+##### Correlations and VIF ----
 ### Pearson
 str(data)
 X = data %>% 
@@ -326,7 +329,7 @@ vif.result = HH::vif(X_vif, y.name="n_repro_females")
 # Check VIF > 2.5
 vif.result[vif.result > 2.5]
 
-#### Plots through time -----
+##### Plots through time -----
 # Floaters and polygamy through time
 subset = data %>% dplyr::mutate(mating_date = as.Date(mating_date))
 dens_line = subset %>%
@@ -380,7 +383,7 @@ ggplot() +
         strip.text = element_text(face = "bold"), legend.position = "bottom")
 
 
-#### Age of dominant females ----
+##### Age of dominant females ----
 # Boxplot
 boxplot(data$age_mating_dom ~ data$ms)
 boxplot(log(data$age_mating_dom) ~ data$ms)
@@ -471,7 +474,7 @@ summary(age_gam_0)
 summary(age_glm_4)
 # The effect of age holds when including the year and the number of helpers
 
-#### Adult females in groups with ONE reproductive female ----
+##### Adult females in groups with ONE reproductive female ----
 data %>% 
   dplyr::mutate(n_FEM_in_grp = dplyr::case_when(
     n_females > 1 ~ ">=2",
@@ -493,7 +496,7 @@ ggplot(dplyr::filter(data, !is.na(n_females)), aes(n_females, fill = ms)) +
   scale_fill_manual(values = c(Monogamy = "grey55", Polygamy = "darkorange2")) +
   labs(x = "Adult females in the group", y = "Observations", fill = NULL) + theme_classic()
 
-#### Food supplementation ----
+##### Food supplementation ----
 # Across UMMPs
 data %>% dplyr::group_by(UMMPs) %>%
   dplyr::summarise(n = sum(!is.na(mean_days.year_supp)),
@@ -537,7 +540,7 @@ MuMIn::AICc(mod_supp_0, mod_supp_1, mod_supp_2, mod_supp_3, mod_supp_4) %>%
 summary(mod_supp_1)
 boxplot(supp_d$mean_days.year_supp ~ supp_d$ms)
 
-#### Density of floaters -----
+##### Density of floaters -----
 # Correlation between densities and area
 plot(data$dens_floaters_M, data$area_km2)
 
@@ -559,7 +562,7 @@ ggplot(data, aes(effort_ummp, n_floaters_M)) +
 # If zeros happen at low sampling effort, they may be false zeros
 
 
-#### Reproductive output ----- 
+##### Reproductive output ----- 
 
 ### At the group level
 hist(data$n_infants)
@@ -641,12 +644,10 @@ boxplot(fem$n_infants_surv_1y ~ fem$Status)
 mod_inf_surv = glmmTMB(cbind(n_infants_surv_1y, n_infants - n_infants_surv_1y) ~ Status + (1 | Group) + (1 | GLT), data = fem, family = binomial)
 summary(mod_inf_surv)
 
-#### Data exploration ----
+##### Outliers: Cleveland dotplot + boxplot ----
 # Following Zuur et al. (2010)
 vars_x = c("dens_floaters_M", "n_floaters_M", "age_mating_dom")
 cols_ms = c(Monogamy = "grey55", Polygamy = "darkorange2")
-
-##### Outliers: Cleveland dotplot + boxplot ----
 long = data %>% dplyr::mutate(order = dplyr::row_number()) %>%
   dplyr::select(order, ms, dplyr::all_of(vars_x)) %>%
   tidyr::pivot_longer(dplyr::all_of(vars_x), names_to = "variable", values_to = "value") %>%
@@ -756,12 +757,12 @@ MuMIn::AICc(f_poisson, f_nb, f_zinb)
 # Check for zero-inflation
 performance::check_zeroinflation(f_poisson)
 
-### SEMs ----
+#### SEMs ----
 # Documentation:
 # Lefcheck (2021) https://jslefche.github.io/sem_book/index.html
 # Lefcheck, piecewiseSEM: Piecewise structural equation modelling in r for ecology, evolution, and systematics. Methods in Ecology and Evolution 7, 573–579 (2016).
 
-#### N Floaters ----
+##### N Floaters ----
 # Data
 subset = data %>% 
   dplyr::select(c(
@@ -789,11 +790,11 @@ cor_mat %>%
   dplyr::filter(var1 < var2) %>%
   dplyr::arrange(desc(abs(r)))
 
-##### Path diagram -----
+##### Path diagram
 # Path diagram tested here:
 # Patch isolation (X1) -> N Floaters (Y1) -> mating system (Y2)
 
-##### SEM -----
+##### SEM
 # Classical SEMs are based on variance-covariance matrices with max. likelihood estimation (searches parameters to minimize differences)
 # Local estimation (piecewise SEM): we fit a linear model for each response and then string together the inferences
 # Hence: a separate variance-covariance matrix for each response
@@ -803,7 +804,7 @@ mod1 = psem(
   data = subset
   )
 
-##### Basis set -----
+##### Basis set
 # the basis set is the min nb of independence claims derived from a path diagram 
 # i.e., paths NOT TESTED
 # e.g., x1 -> y1 -> y2 gives 1 independence claim (with variable between () being the conditioning variables)
@@ -812,7 +813,7 @@ basisSet(mod1)
 # Here we have:
 # ENN | MS (floaters)
 
-##### Test of directed separation -----
+##### Test of directed separation
 # Evaluation of conditional independence claims to be used in determining the goodness-of-fit for piecewise SEMs
 # The test of directed separation tests whether path coefficients are different from 0 and we are justified to exclude them
 # We expect P>0.05, i.e., we were justified in excluding their relationships
@@ -822,7 +823,7 @@ dSep(mod1)
 # If P>0.05: GOOD
 fisherC(mod1)
 
-##### Log-likelihood X² -----
+##### Log-likelihood X
 # The larger function of max. likelihood, the larger the discrepancy between the model with ALL paths and observed model = poor fit
 # It should be 0
 # Chisq test: if P>0.05 = GOOD FIT
@@ -831,13 +832,13 @@ fisherC(mod1)
 # WARNING: the magnitude of P does not reflect increasing fit
 LLchisq(mod1)
 
-##### AIC ----
+##### AIC
 AIC_psem(mod1)
 
-##### Summary -----
+##### Summary
 summary(mod1)
 
-##### Model coefficients ----
+##### Model coefficients
 # USE "Estimate" to know how big is the effect in real units
 # USE Std.Estimate from coefs() to know which path is stronger
 # USE semEff to know indirect and total effect of X on MS, with CIs
@@ -875,7 +876,7 @@ broom::tidy(mod1[[2]], exponentiate = TRUE, conf.int = TRUE) # Select the model 
 # Predicted probability of polygamy along floaters
 plot(ggeffects::ggpredict(mod1[[2]], terms = "n_floaters [all]"))
 
-###### semEff -----
+###### semEff
 # semEff takes the standardized direct effects and bootstraps them. It then combines them into indirect effects (the product along the path) and total effects (direct plus indirect)
 # R = 100 is for testing only; use >= 1000 for the final CIs.
 # semEff works on STANDARDIZED direct effects with its OWN standardization:
@@ -911,7 +912,7 @@ summary(
 # These will usually be a bit smaller than the unadjusted standardised coefficients, since most variables are correlated to some degree
 # If there are large differences between the two, consideration should be given to the impact (and relevance) of multicollinearity in the system.
 
-##### Plot -----
+##### Plot
 
 # Simple plot
 plot(mod1, show="std", digits=3) # Standardized coeffs
@@ -968,7 +969,7 @@ create_graph(nodes_df = ndf, edges_df = edf) %>%
   render_graph()
 
 
-#### Density Floaters ----
+##### Density Floaters ----
 # Data
 subset = data %>%
   dplyr::select(ms_binary,
@@ -1038,7 +1039,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### Spatial & temporal structure ----
+##### Spatial & temporal structure ----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1163,7 +1164,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### dPC -----
+##### dPC -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1193,7 +1194,7 @@ piecewiseSEM:::plot.psem(
   layout = "tree"
 )
 
-#### - Outliers -----
+##### Outliers -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1225,7 +1226,7 @@ piecewiseSEM:::plot.psem(
   layout = "tree"
 )
 
-#### N floaters + RE -----
+##### N floaters + RE -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1256,7 +1257,7 @@ piecewiseSEM:::plot.psem(
   layout = "tree"
 )
 
-#### Proportion of floaters -----
+##### Proportion of floaters -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, n_floaters, n_floaters_M, enn_m, Group, Season_start) %>%
@@ -1289,7 +1290,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### Floaters + age -----
+##### Floaters + age -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1327,7 +1328,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### Floaters + age + n helpers -----
+##### Floaters + age + n helpers -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1370,7 +1371,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N infants -----
+##### N infants -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1415,7 +1416,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### Infant survival -----
+##### Infant survival -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1458,7 +1459,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N GLT -----
+##### N GLT -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1528,7 +1529,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N groups -----
+##### N groups -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1568,7 +1569,7 @@ piecewiseSEM:::plot.psem(
   layout = "tree"
 )
 
-#### Patch size -----
+##### Patch size -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1604,7 +1605,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### Supplementation -----
+##### Supplementation -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1707,7 +1708,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### Turnover -----
+##### Turnover -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1743,7 +1744,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### Male turnover -----
+##### Male turnover -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1780,7 +1781,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### Lambda -----
+##### Lambda -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1821,7 +1822,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N immigrants -----
+##### N immigrants -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1894,7 +1895,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N immigrants + GS -----
+##### N immigrants + GS -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1938,7 +1939,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N immigrants + group sex ratio -----
+##### N immigrants + group sex ratio -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -1984,7 +1985,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N immigrants + patch sex ratio -----
+##### N immigrants + patch sex ratio -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -2030,7 +2031,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N immigrants + n infants -----
+##### N immigrants + n infants -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -2078,7 +2079,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-#### N immigrants + n GLT -----
+##### N immigrants + n GLT -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -2126,7 +2127,7 @@ piecewiseSEM:::plot.psem(
   layout = "tree"
 )
 
-#### Zero inflation on densities ----
+##### Zero inflation on densities ----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -2162,7 +2163,7 @@ mod25 = psem(
 #### Summary
 summary(mod25)
 
-#### Best model without outliers -----
+##### Best model without outliers -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -2209,7 +2210,7 @@ piecewiseSEM:::plot.psem(
 )
 
 
-### Model comparison -----
+#### Model comparison -----
 mods = list(
   "ENN + n floaters" = mod1,
   "ENN + dens floaters M" = mod2,
@@ -2288,14 +2289,14 @@ aic_tab %>%
 
 
 
-### Threshold analysis -----
+#### Threshold analysis -----
 # Complete cases only
 d = data %>%
   dplyr::select(ms_binary, age_mating_dom, n_floaters_M, dens_floaters_M, 
                 Group, Season_start) %>%
   na.omit() %>% as.data.frame()
 
-#### thresholdanalysis() ----
+##### thresholdanalysis()
 # Song et al. (2026), Scientific Reports
 # Works with GLMs
 # Threshold of floater density, adjusted for the age of the dominant female
@@ -2308,22 +2309,22 @@ res_age = logistic_threshold(ms_binary ~ age_mating_dom + dens_floaters_M,
 thr_age = res_age$cutoff; thr_dens = res_dens$cutoff
 
 
-#### glmertree() ------
+##### glmertree()
 # Works with GLMMs
 tr = glmertree(ms_binary ~ 1 | (1 | Season_start) | age_mating_dom + dens_floaters_M,
                data = d, family = binomial)
 plot(tr)
 
 
-#### segmented() ------
+##### segmented()
 # Works with GLMs
 g = glm(ms_binary ~ age_mating_dom + dens_floaters_M, data = d, family = binomial)
 davies.test(g, seg.Z = ~ age_mating_dom)
 davies.test(g, seg.Z = ~ dens_floaters_M)
 
 
-### Plots ----
-#### SEMs----
+#### Plots ----
+##### SEMs----
 # Function
 plot_sem = function(mod, labels = NULL) {
   ct = coefs(mod, standardize.type = "latent.linear")
@@ -2360,7 +2361,7 @@ plot_sem(best_mod,
                     n_immigrants = "Number of immigrants"))
 
 
-#### Linear plots -----
+##### Linear plots -----
 # Data
 subset = data %>%
   dplyr::select(ms_binary, 
@@ -2460,3 +2461,90 @@ png(here("outputs", "plot", "Axis2", "SEM_age_dom_female_polygyny.png"),
     width = 1800, height = 1300, res = 300, type = "cairo")
 print(p_age)
 dev.off()
+
+### 2. What happens when groups shift from monogamy to polygny? -----
+
+#### Data management -----
+# Define consecutive seasons
+# idx = 2 × Season_start + (1 if wet, 0 if dry)
+# dry y → wet y        diff = 1   consecutive
+# wet y → dry y+1      diff = 1   consecutive
+# wet y → wet y+1      diff = 2   consecutive (no dry season in between)
+# dry y → dry y+1      diff = 2   NOT consecutive (the wet season y is missing)
+# anything larger                 gap
+
+
+### Mating system and chronological order
+transitions = repro_groups %>%
+  dplyr::mutate(
+    idx = 2 * Season_start + dplyr::if_else(season_type == "wet", 1, 0))
+
+# How many dry-season rows there are
+dplyr::count(transitions, season_type)
+
+# An example
+transitions %>% 
+  dplyr::filter(Group == "OL") %>% 
+  dplyr::select(Season_start, 
+                Season,
+                idx) %>% 
+  dplyr::arrange(Season_start)
+
+### Pairs of consecutive rows within each group
+pairs = transitions %>%
+  dplyr::arrange(Group, idx) %>%
+  dplyr::group_by(Group) %>%
+  dplyr::mutate(prev_ms = dplyr::lag(ms),
+                prev_season = dplyr::lag(Season),
+                prev_type = dplyr::lag(season_type),
+                step = idx - dplyr::lag(idx)) %>%
+  dplyr::ungroup() %>% 
+  # Remove first rows of each group (no previous rows)
+  dplyr::filter(!is.na(step)) %>% 
+  dplyr::mutate(
+    consecutive = step == 1 | (step == 2 & season_type == "wet" & prev_type == "wet"),
+    status = dplyr::case_when(!consecutive ~ "Gap in monitoring (excluded)",
+                              is.na(prev_ms) | is.na(ms) ~ "No breeding in one season (excluded)",
+                              TRUE ~ "Valid transition"))
+
+dplyr::count(pairs, status)  # how many pairs are lost, and why
+
+### Transitions
+tr_levels = c("Monogamy → Monogamy", 
+              "Monogamy → Polygamy", 
+              "Polygamy → Monogamy", 
+              "Polygamy → Polygamy")
+pairs = pairs %>%
+  dplyr::filter(status == "Valid transition") %>%
+  dplyr::mutate(transition = factor(paste(prev_ms, "→", ms), levels = tr_levels))
+
+
+#### Data exploration -----
+
+#### Summary table
+tab = pairs %>%
+  dplyr::group_by(transition, .drop = FALSE) %>%
+  dplyr::summarise(n_transitions = dplyr::n(),
+                   n_groups = dplyr::n_distinct(Group),
+                   n_fragments = dplyr::n_distinct(UMMPs),
+                   groups = paste(sort(unique(Group)), collapse = ", "),
+                   .groups = "drop") %>%
+  dplyr::mutate(
+    from = sub(" →.*", "", transition)) %>%
+  dplyr::select(-from)
+tab
+
+# Transitions by fragment
+pairs %>%
+  dplyr::count(UMMPs, transition, name = "n") %>%
+  tidyr::pivot_wider(names_from = transition, values_from = n, values_fill = 0)
+
+# Sequence of mating systems per group (to check the transitions by eye)
+transitions %>% dplyr::arrange(Group, idx) %>%
+  dplyr::mutate(code = dplyr::case_when(ms == "Polygamy" ~ "P", 
+                                        ms == "Monogamy" ~ "M", TRUE ~ "-")) %>%
+  dplyr::group_by(Group, UMMPs) %>%
+  dplyr::summarise(first = min(Season_start), last = max(Season_start),
+                   sequence = paste(code, collapse = " "), .groups = "drop") %>%
+  print(n = Inf) %>% 
+  dplyr::arrange(UMMPs)
