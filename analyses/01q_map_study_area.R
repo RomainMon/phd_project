@@ -584,12 +584,13 @@ hs_df$a = scales::rescale(-hs_df$hs, to = c(0, 0.55))
 
 #### Zoom windows (square, padded) ----
 inset_defs = list(
-  A = list(title = "Fazenda Boa Esperança", ids = "Boa_Esperanca"),
-  B = list(title = "Imbaú I & II",  ids = c("Imbau.I", "Imbau.II")),
-  C = list(title = "Rio Vermelho",  ids = "Rio.Vermelho"))
+  A = list(title = "Boa Esperança", ids = "Boa_Esperanca"),
+  B = list(title = "Imbaú I",  ids = c("Imbau.I")),
+  C = list(title = "Afetiva",  ids = c("Imbau.II")),
+  D = list(title = "Rio Vermelho",  ids = "Rio.Vermelho"))
 
-# PAD = size of the padding
-square_bb = function(ids, pad = 500) {
+# PAD = size of the padding (i.e., buffer)
+square_bb = function(ids, pad = 200) {
   bb = sf::st_bbox(sf::st_union(dplyr::filter(patches_sf, patch_id %in% ids)))
   cx = unname(bb["xmin"] + bb["xmax"]) / 2
   cy = unname(bb["ymin"] + bb["ymax"]) / 2
@@ -635,16 +636,16 @@ main2 = ggplot() +
   scale_color_manual(values = line_cols, guide = "none") +
   geom_rect(data = zoom_boxes, aes(xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax),
             inherit.aes = FALSE, fill = NA, colour = "red3", linewidth = 0.7) +
-  geom_text(
-    data = zoom_boxes,
-    aes(x = xmin, y = ymin, label = id),
-    inherit.aes = FALSE,
-    colour = "red3",
-    fontface = "bold",
-    size = 4,
-    hjust = 0,
-    vjust = 1.3
-  ) +
+  # geom_text(
+  #   data = zoom_boxes,
+  #   aes(x = xmin, y = ymax, label = id),
+  #   inherit.aes = FALSE,
+  #   colour = "red3",
+  #   fontface = "bold",
+  #   size = 4,
+  #   hjust = 0,
+  #   vjust = -0.1
+  # ) +
   lab_layer(city_labels, "red3") + lab_layer(water_labels, "dodgerblue4") +
   ggspatial::annotation_scale(location = "br", style = "ticks", bar_cols = "black", width_hint = 0.18,
                               pad_x = unit(0.3, "cm"), pad_y = unit(0.3, "cm"), text_cex = 0.7, line_width = 0.7) +
@@ -682,7 +683,8 @@ make_inset = function(id) {
                                     pattern_spacing = 0.045), hatch)) +
     coord_sf(xlim = bb[c("xmin", "xmax")], ylim = bb[c("ymin", "ymax")], expand = FALSE) +
     ggspatial::annotation_scale(location = "br", style = "ticks", width_hint = 0.1, text_cex = 0.6) +
-    labs(title = paste0(id, ". ", def$title)) +
+    # Names of the insets
+    # labs(title = paste0(id, ". ", def$title)) +
     theme_bw(base_family = "Arial Narrow") +
     theme(axis.title = element_blank(), axis.text = element_blank(), axis.ticks = element_blank(),
           panel.grid = element_blank(), plot.title = element_text(face = "bold", size = 10),
@@ -712,11 +714,11 @@ legend2 = lemon::g_legend(legend_plot2)
 #   draw_plot(inset_brazil, x = 0.056, y = 0.779, width = 0.20, height = 0.20) +
 #   draw_plot(inset_rj,     x = 0.216, y = 0.779, width = 0.20, height = 0.20)
 
-# Three insets stacked vertically
+# Insets stacked vertically
 insets_col = wrap_plots(
   inset_plots,
   ncol = 1,
-  heights = c(1, 1, 1)
+  heights = c(1, 1, 1, 1)
 )
 
 # Main map on the left + three insets on the right
