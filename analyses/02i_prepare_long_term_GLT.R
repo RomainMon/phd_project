@@ -1585,6 +1585,7 @@ events_gs = repro_events %>%
     
     #  Summary
     n_repro_females  = dplyr::n_distinct(GLT),
+    id_dom_GLT = paste(sort(unique(GLT[Status %in% "ALF"])), collapse = ", "),
     id_repro_females = paste(sort(unique(GLT)), collapse = ", "),
     n_dom = dplyr::n_distinct(GLT[Status %in% "ALF"]),
     n_sub = dplyr::n_distinct(GLT[!is.na(Status) & Status != "ALF"]),
@@ -1980,7 +1981,7 @@ repro_final = gs %>%
     # reproduction
     dplyr::any_of(c("n_infants", "n_in_males", "n_in_females", "n_in_sex_unknown", "n_infants_surv_1y",
                     "litter_prop_males", "litter_surv_1y", "first_birth", "id_infants")),
-    dplyr::any_of(c("n_repro_females", "id_repro_females", "n_dom", "n_sub", "n_status_unknown",
+    dplyr::any_of(c("n_repro_females", "id_repro_females", "id_dom_GLT", "n_dom", "n_sub", "n_status_unknown",
                     "age_mating_dom", "age_mating_sub", "age_diff_sub_dom")),
     dplyr::any_of(c("n_repro_natal", "status_in_grp")),
     # composition, immigrants, emigrants, floaters
