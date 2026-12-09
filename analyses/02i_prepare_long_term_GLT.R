@@ -618,6 +618,12 @@ demo_patch %>%
 # LONG-TERM DATA are matched to a mating reference date (birth - gestation length)
 # A table with reference dates for each group and season was created manually and is imported to assess group composition, immigration and emigration
 # Floaters are counted as satellite individuals during a +/- N month window around the mating reference date
+#
+# THE COMPOSITION OF THE GROUP (n adults, n females, sex ratio, GS total, adults present and the turnover indices) all include the breeders
+# Breeders coded "?" are excluded. For instance, for the group AP, the second breeder (with ST6) is unknown and named "?"
+# The composition of the group is AS3, AS4, AS5, AS6, AS7, MK1, ST6, i.e., 7 adults.
+# One of them is the "?" reproductive female but is unidentified -> we cannot count this female twice
+# A new breeder who was absent from the t-1 snapshot is counted in n immigrants
 
 #### Parameters ------
 dry_months = 4:6  # Apr-Jun = dry season

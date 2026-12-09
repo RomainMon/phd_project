@@ -13,6 +13,7 @@ library(semEff)
 library(gsl)
 library(DiagrammeR)
 library(ggplot2)
+library(patchwork)
 library(ggeffects)
 library(lme4)
 library(MuMIn)
@@ -21,6 +22,7 @@ library(glmmTMB)
 library(nlme)
 library(glmm.hp)
 library(lubridate)
+library(mclogit)
 # Sys.unsetenv("GITHUB_PAT")
 # Sys.unsetenv("GITHUB_TOKEN")
 # devtools::install_github("XiyuanEM-DrSheng/thresholdanalysisV1.0.1", force=TRUE)
@@ -50,7 +52,7 @@ repro_groups = readr::read_delim(
 data = repro_groups %>% 
   # REMOVE ZERO REPRODUCTION
   dplyr::filter(n_repro_females > 0) %>% 
-  # REMOVE DENSIT YOUTLIERS
+  # REMOVE DENSITY OUTLIERS
   # dplyr::filter(dens_floaters_M < 1.5) %>% 
   dplyr::select(-season_assumed)
 
@@ -75,7 +77,7 @@ data = data %>%
   dplyr::mutate(
     n_inf_perF = n_infants/n_repro_females
   ) %>% 
-  # Mutate n helpers
+  # Mutate n helpers (adults - reproductive females)
   dplyr::mutate(
     n_helpers = pmax(n_adults - n_repro_females, 0)
   )
@@ -1880,7 +1882,7 @@ op = par(mfrow = c(2, 3)); for (v in cands) hist(d[[v]], main = v, xlab = ""); p
 ##### SEM
 mod19 = psem(
   glmmTMB(dens_floaters_M ~ enn_scale + (1 | Season_start), data = subset, family = gaussian),
-  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants + (1 | Group), data = subset, family = binomial),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + (1 | Group), data = subset, family = binomial),
   data = subset
 )
 
@@ -1912,6 +1914,7 @@ subset = data %>%
                 n_females,
                 n_males,
                 GS_total,
+                n_helpers,
                 enn_m, 
                 Group, 
                 Season_start) %>%
@@ -1924,7 +1927,7 @@ subset = data %>%
 ##### SEM
 mod20 = psem(
   glmmTMB(dens_floaters_M ~ enn_scale + (1 | Season_start), data = subset, family = gaussian),
-  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants + n_adults + (1 | Group), data = subset, family = binomial),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + n_adults + (1 | Group), data = subset, family = binomial),
   data = subset
 )
 
@@ -2195,7 +2198,7 @@ glmm.hp::detect_glm_family(subset$sex_ratio_patch)
 ##### SEM
 best_mod = psem(
   glmmTMB(dens_floaters_M ~ enn_scale + sex_ratio_patch + (1 | Season_start), data = subset, family = gaussian),
-  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants + (1 | Group), data = subset, family = binomial),
+  glmmTMB(ms_binary ~ dens_floaters_M + age_mating_dom + n_immigrants_M + (1 | Group), data = subset, family = binomial),
   data = subset
 )
 
@@ -2230,14 +2233,14 @@ mods = list(
   "ENN + dens floaters M + age + turnover + RE" = mod16,
   "ENN + dens floaters M + age + male turnover + RE" = mod17,
   "ENN + dens floaters M + age + lambda + supp + RE" = mod18,
-  "ENN + dens floaters M + age + n immigrants + RE" = mod19,
-  "ENN + dens floaters M + age + n immigrants + n adults + RE" = mod20,
+  "ENN + dens floaters M + age + n immigrants M + RE" = mod19,
+  "ENN + dens floaters M + age + n immigrants M + n adults + RE" = mod20,
   "ENN + dens floaters M + age + n immigrants M + sex ratio + RE" = mod21,
   "ENN + dens floaters M + age + n immigrants M + sex ratio patch + RE" = mod22,
   "ENN + dens floaters M + age + n immigrants M + sex ratio patch + n infants + RE" = mod23,
   "ENN + dens floaters M + age + n immigrants M + sex ratio patch + n adults M + RE" = mod24,
   "ENN + dens floaters M (ZI) + age + n immigrants M + sex ratio patch + n infants + RE" = mod25,
-  "ENN + dens floaters M (- outliers) + age + n immigrants + sex ratio patch + RE" = best_mod
+  "ENN + dens floaters M (- outliers) + age + n immigrants M + sex ratio patch + RE" = best_mod
   )
 
 # Get statistics from SEMs
@@ -2466,15 +2469,35 @@ dev.off()
 
 #### Data management -----
 
-### Mating system and chronological order
-transitions = repro_groups %>%
+# Mutate variables
+transitions = repro_groups %>% 
+  dplyr::mutate(
+    # Fill the id of dominant female with the reproductive female (when available)
+    id_dom_GLT = dplyr::case_when(is.na(id_dom_GLT) ~ id_repro_females,
+                                  TRUE ~ id_dom_GLT),
+    # NO IMMIGRANTS or NO EMIGRANTS when NA
+    immigrants_ids = dplyr::case_when(is.na(immigrants_ids) ~ "No immigrants",
+                                      TRUE ~ immigrants_ids),
+    emigrants_ids = dplyr::case_when(is.na(emigrants_ids) ~ "No emigrants",
+                                      TRUE ~ emigrants_ids),
+    # Mutate n helpers (adults - reproductive females)
+    n_helpers = pmax(n_adults - n_repro_females, 0),
+    # Mutate sex biais (categorical variable)
+    bias = dplyr::case_when(sex_ratio > 1 ~ "male", sex_ratio < 1 ~ "female", sex_ratio == 1 ~ "balanced"),
+    bias_patch = dplyr::case_when(sex_ratio_patch > 1 ~ "male", sex_ratio_patch < 1 ~ "female", sex_ratio_patch == 1 ~ "balanced")
+    )
+
+# Mating system and chronological order
+transitions = transitions %>%
   dplyr::mutate(idx = 2 * Season_start + dplyr::if_else(season_type == "wet", 1, 0)) %>%
   dplyr::arrange(Group, idx) %>%
   dplyr::group_by(Group) %>%
   dplyr::mutate(
     step = idx - dplyr::lag(idx),
     consecutive = !is.na(step) & step <= 2,
-    run_id  = cumsum(is.na(step) | step > 2)) # a new run starts after each gap 
+    run_id  = cumsum(is.na(step) | step > 2),  # a new run starts after each gap 
+    # No breeding when NA
+    ms = dplyr::coalesce(ms, "No breeding"))
 
 # An example
 transitions %>% 
@@ -2503,109 +2526,115 @@ transitions %>%
   dplyr::arrange(UMMPs)
 
 # Mutate variables
-transitions = transitions %>% 
-  dplyr::select(Group,
-                UMMPs,
-                Season,
-                Season_start,
-                mating_date,
-                ms,
-                id_repro_females,
-                id_dom_GLT,
-                age_mating_dom,
-                GS_total,
-                n_adults,
-                n_males,
-                n_females,
-                sex_ratio,
-                n_immigrants,
-                n_immigrants_F,
-                n_immigrants_M,
-                n_emigrants,
-                n_emigrants_F,
-                n_emigrants_M,
-                adults_present,
-                immigrants_ids,
-                emigrants_ids,
-                n_floaters_M,
-                n_glt_patch,
-                n_adult_M_patch,
-                n_adult_F_patch,
-                sex_ratio_patch,
-                n_groups_patch,
-                lambda,
-                consecutive,
-                run_id) %>% 
-  # Previous values and changes, only for consecutive observations
+vars_lag = c("n_adults", "n_females", "n_males", "sex_ratio", "n_helpers",
+             "age_mating_dom", "n_floaters_M", "n_glt_patch", "n_groups_patch", "sex_ratio_patch", "lambda")
+transitions = transitions %>%
+  dplyr::select(Group, UMMPs, Season, Season_start, mating_date, ms, n_repro_females, id_repro_females, id_dom_GLT,
+                age_mating_dom, GS_total, n_adults, n_males, n_females, sex_ratio, n_helpers,
+                n_immigrants, n_immigrants_F, n_immigrants_M, n_emigrants, n_emigrants_F, n_emigrants_M,
+                adults_present, immigrants_ids, emigrants_ids, n_floaters_M, n_glt_patch,
+                n_adult_M_patch, n_adult_F_patch, sex_ratio_patch, n_groups_patch, lambda, 
+                bias, bias_patch,
+                consecutive, run_id, immatures_present) %>%
+  dplyr::group_by(Group) %>%
   dplyr::mutate(
-    dplyr::across(
-      dplyr::all_of(c(
-        "n_adults", "age_mating_dom",
-        "n_immigrants", "n_emigrants",
-        "n_glt_patch", "n_groups_patch"
-      )),
-      list(
-        prev = ~ dplyr::if_else(
-          consecutive, dplyr::lag(.x), NA_real_
-        ),
-        d = ~ dplyr::if_else(
-          consecutive, .x - dplyr::lag(.x), NA_real_
-        )
-      ),
-      .names = "{.fn}_{.col}"
-    )
-  ) %>%
-  
-  dplyr::group_by(Group, run_id) %>%
-  dplyr::mutate(pos = dplyr::row_number()) %>%
-  dplyr::ungroup()
-
-transitions = transitions %>% 
-  dplyr::mutate(
-    # No breeding when NA
-    ms = dplyr::coalesce(ms, "No breeding"),
-    # NO prev_ms if not consecutive
+    n_breeders_id = purrr::map_int(strsplit(id_repro_females, ", "), ~ sum(!is.na(.x) & !.x %in% "?")),
+    # previous value (prev_) and change (diff_) of the state variables, only across consecutive seasons
+    dplyr::across(dplyr::all_of(vars_lag),
+                  list(prev = ~ dplyr::if_else(consecutive, dplyr::lag(.x), NA_real_),
+                       diff = ~ dplyr::if_else(consecutive, .x - dplyr::lag(.x), NA_real_)),
+                  .names = "{.fn}_{.col}"),
     prev_ms = dplyr::if_else(consecutive, dplyr::lag(ms), NA_character_),
     prev_date = dplyr::if_else(consecutive, dplyr::lag(mating_date), as.Date(NA)),
     prev_ids = dplyr::if_else(consecutive, dplyr::lag(id_repro_females), NA_character_),
     prev_dom_id = dplyr::if_else(consecutive, dplyr::lag(id_dom_GLT), NA_character_),
-    # Mutate transitions (when the previous Mating System is known)
-    transition = dplyr::if_else(!is.na(prev_ms), paste(prev_ms, "→", ms), NA_character_),
-    mid_date = prev_date + (mating_date - prev_date) / 2,  # the shift happened between the two dates
-    # a breeding female that was not breeding in the previous season
+    prev_bias = dplyr::if_else(consecutive, dplyr::lag(bias), NA_character_),
+    prev_bias_patch = dplyr::if_else(consecutive, dplyr::lag(bias_patch), NA_character_)) %>%
+  dplyr::group_by(Group, run_id) %>%
+  dplyr::mutate(pos = dplyr::row_number()) %>%
+  dplyr::ungroup() %>%
+  dplyr::mutate(
+    # Transitions in mating systems
+    transition = dplyr::if_else(!is.na(prev_ms), paste(prev_ms, "-", ms), NA_character_),
+    # Binary transition to polygamy
+    trans_poly = dplyr::case_when(transition == "Monogamy - Monogamy" ~ 0, transition == "Monogamy - Polygamy" ~ 1, TRUE ~ NA_real_),
+    # Binary transition to monogamy
+    trans_mono = dplyr::case_when(transition == "Polygamy - Polygamy" ~ 0, transition == "Polygamy - Monogamy" ~ 1, TRUE ~ NA_real_),
+    # Mid-date between t-1 (past reproduction) and t (current reproduction)
+    mid_date = prev_date + (mating_date - prev_date) / 2,
+    # New breeders in the group (TRUE/FALSE)
     new_breeder = purrr::map2_lgl(strsplit(id_repro_females, ", "), strsplit(prev_ids, ", "),
-                                  ~ if (anyNA(.x) || anyNA(.y)) NA else length(setdiff(.x, .y)) > 0)
-    )
-  
+                                  ~ if (anyNA(.x) || anyNA(.y)) NA else length(setdiff(.x, .y)) > 0),
+    # dominant female crossed 62 months between the two seasons
+    dom_cross62 = dplyr::case_when(prev_age_mating_dom < 62 & age_mating_dom >= 62 ~ "Crossed 62",
+                                   TRUE ~ "Did not cross 62"),
+    # sex-ratio bias goes from male-biased to female-biased (group and patch)
+    bias_flip = dplyr::case_when(prev_bias == "male" & bias == "female" ~ "Male to female bias",
+                                 prev_bias == "female" & bias == "male" ~ "Female to male bias",
+                                 TRUE ~ "No change"),
+    bias_patch_flip = dplyr::case_when(prev_bias_patch == "male" & bias_patch == "female" ~ "Male to female bias",
+                                       prev_bias_patch == "female" & bias_patch == "male" ~ "Female to male bias",
+                                 TRUE ~ "No change"),
+    # breeders that are in the immigrant list of the same season (NA if the number of immigrants is unknown)
+    n_imm_breeders = dplyr::if_else(is.na(n_immigrants), NA_integer_,
+                                    purrr::map2_int(strsplit(id_repro_females, ", "), strsplit(immigrants_ids, ", "),
+                                                    ~ if (anyNA(.x) || anyNA(.y)) NA_integer_ else length(intersect(.x, .y)))),
+    # immigrants that are not breeders
+    n_imm_other = n_immigrants - n_imm_breeders,
+    # THE NEW BREEDER IMMIGRATED (i.e., is in the immigrant list)
+    new_breeder_imm = purrr::pmap_lgl(list(id_repro_females, prev_ids, immigrants_ids, n_immigrants),
+                                      function(cur, prev, imm, n) {
+                                        if (anyNA(c(cur, prev, imm, n))) return(NA)
+                                        if (n > 0 && imm == "No immigrants") return(NA)
+                                        nb = setdiff(strsplit(cur, ", ")[[1]], strsplit(prev, ", ")[[1]])
+                                        length(nb) > 0 && any(nb %in% strsplit(imm, ", ")[[1]])
+                                      }))
 
 # An example
 transitions %>% 
   dplyr::filter(Group == "OL") %>% 
-  dplyr::select(Season_start, 
+  dplyr::select(Season_start,
                 Season,
                 consecutive,
                 transition,
-                id_repro_females,
-                id_dom_GLT,
-                prev_ids,
-                new_breeder) %>% 
+                mid_date) %>% 
   dplyr::arrange(Season_start)
 
-# Remove NA transitions (i.e., keep CONSECUTIVE ONES)
+# New variables
+example = transitions %>% 
+  dplyr::filter(Group == "OL") %>% 
+  dplyr::select(Season_start,
+                adults_present,
+                id_repro_females,
+                id_dom_GLT,
+                immigrants_ids,
+                n_imm_breeders,
+                n_imm_other,
+                new_breeder,
+                new_breeder_imm,
+                dom_cross62
+                ) %>% 
+  dplyr::arrange(Season_start)
+
+### Remove NA transitions (i.e., keep CONSECUTIVE ONES)
 # And remove "no breeding" transitions
 transitions_ok = transitions %>% 
   dplyr::filter(!is.na(transition)) %>% 
-  dplyr::filter(ms != "No breeding" & prev_ms != "No breeding")
-  
+  dplyr::filter(ms != "No breeding" & prev_ms != "No breeding") %>% 
+  dplyr::relocate(Group, UMMPs, Season, Season_start, mating_date,
+                  ms, transition)
 
 #### Data exploration -----
+
+##### Missing values -----
+colSums(is.na(transitions_ok))
 
 ##### Sampling effort ----
 # Summary
 dplyr::count(transitions_ok, transition)
 
 # Summary table
-tab = transitions_ok %>%
+transitions_ok %>%
   dplyr::group_by(transition, .drop = FALSE) %>%
   dplyr::summarise(n_transitions = dplyr::n(),
                    n_groups = dplyr::n_distinct(Group),
@@ -2613,9 +2642,8 @@ tab = transitions_ok %>%
                    groups = paste(sort(unique(Group)), collapse = ", "),
                    .groups = "drop") %>%
   dplyr::mutate(
-    from = sub(" →.*", "", transition)) %>%
+    from = sub(" -.*", "", transition)) %>%
   dplyr::select(-from)
-tab
 
 # Transitions by fragment (counts)
 transitions_ok %>%
@@ -2628,15 +2656,18 @@ transitions_ok %>%
   dplyr::filter(!is.na(transition)) %>% 
   dplyr::count(UMMPs, transition, name = "n") %>% 
   dplyr::group_by(transition) %>% 
-  dplyr::mutate(prop = n/sum(n)) %>% 
+  dplyr::mutate(prop = round(n/sum(n),2)) %>% 
   dplyr::select(-n) %>% 
   tidyr::pivot_wider(names_from = transition, values_from = prop, values_fill = 0)
 
 ##### Mean across transitions ------
+# All transitions
 transitions_ok %>%
   dplyr::select(
     transition,
-    dplyr::starts_with("d_")
+    n_immigrants_M,
+    n_emigrants,
+    dplyr::starts_with("diff_")
   ) %>%
   tidyr::pivot_longer(
     -transition,
@@ -2661,15 +2692,15 @@ transitions_ok %>%
     }
     
     tibble::tibble(
-      n_mm = sum(dat$transition == "Monogamy → Monogamy"),
-      n_pp = sum(dat$transition == "Polygamy → Polygamy"),
-      n_mp = sum(dat$transition == "Monogamy → Polygamy"),
-      n_pm = sum(dat$transition == "Polygamy → Monogamy"),
+      n_mm = sum(dat$transition == "Monogamy - Monogamy"),
+      n_pp = sum(dat$transition == "Polygamy - Polygamy"),
+      n_mp = sum(dat$transition == "Monogamy - Polygamy"),
+      n_pm = sum(dat$transition == "Polygamy - Monogamy"),
       
-      mean_mm = round(mean(dat$value[dat$transition == "Monogamy → Monogamy"]), 2),
-      mean_pp = round(mean(dat$value[dat$transition == "Polygamy → Polygamy"]), 2),
-      mean_mp = round(mean(dat$value[dat$transition == "Monogamy → Polygamy"]), 2),
-      mean_pm = round(mean(dat$value[dat$transition == "Polygamy → Monogamy"]), 2),
+      mean_mm = round(mean(dat$value[dat$transition == "Monogamy - Monogamy"]), 2),
+      mean_pp = round(mean(dat$value[dat$transition == "Polygamy - Polygamy"]), 2),
+      mean_mp = round(mean(dat$value[dat$transition == "Monogamy - Polygamy"]), 2),
+      mean_pm = round(mean(dat$value[dat$transition == "Polygamy - Monogamy"]), 2),
       
       F_value = if (!is.null(anova_res)) anova_res$`F value`[1] else NA_real_,
       df1 = if (!is.null(anova_res)) anova_res$Df[1] else NA_real_,
@@ -2679,53 +2710,233 @@ transitions_ok %>%
   }) %>%
   dplyr::ungroup() %>%
   dplyr::mutate(p_anova = round(p_anova, 4)) 
-  
+
+# Transition to polygamy
+transitions_ok %>%
+  dplyr::filter(!is.na(trans_poly)) %>% 
+  dplyr::select(trans_poly,
+                n_immigrants_M,
+                n_emigrants,
+                dplyr::starts_with("diff_")) %>%
+  tidyr::pivot_longer(-trans_poly, names_to = "variable", values_to = "value") %>%
+  dplyr::filter(!is.na(value)) %>%
+  dplyr::group_by(variable) %>%
+  dplyr::summarise(
+    n_mm = sum(trans_poly == 0), 
+    n_mp = sum(trans_poly == 1),
+    mean_mm = round(mean(value[trans_poly == 0]), 2),
+    mean_mp = round(mean(value[trans_poly == 1]), 2),
+    # Wilcoxon rank-sum test (NA if a group has too few values)
+    p_wilcox = tryCatch(round(wilcox.test(value ~ trans_poly, exact = FALSE)$p.value, 4),
+                        error = function(e) NA_real_),
+    .groups = "drop") %>%
+  dplyr::arrange(p_wilcox)
+
+# Transition to monogamy
+transitions_ok %>%
+  dplyr::filter(!is.na(trans_mono)) %>% 
+  dplyr::select(trans_mono, 
+                n_immigrants_M,
+                n_emigrants,
+                dplyr::starts_with("diff_")) %>%
+  tidyr::pivot_longer(-trans_mono, names_to = "variable", values_to = "value") %>%
+  dplyr::filter(!is.na(value)) %>%
+  dplyr::group_by(variable) %>%
+  dplyr::summarise(
+    n_pp = sum(trans_mono == 0), 
+    n_pm = sum(trans_mono == 1),
+    mean_pp = round(mean(value[trans_mono == 0]), 2),
+    mean_pm = round(mean(value[trans_mono == 1]), 2),
+    # Wilcoxon rank-sum test (NA if a group has too few values)
+    p_wilcox = tryCatch(round(wilcox.test(value ~ trans_mono, exact = FALSE)$p.value, 4),
+                        error = function(e) NA_real_),
+    .groups = "drop") %>%
+  dplyr::arrange(p_wilcox)
 
 ##### Plots -----
 # Transitions of one group
-ggplot(transitions %>% dplyr::filter(Group == "OL"), aes(mating_date)) +
-  geom_tile(aes(y = 2, fill = ms), width = 300, height = 0.8, colour = "black") +
-  geom_text(data = dplyr::filter(transitions, !new_breeder %in% TRUE & Group == "OL"), aes(y = 1, label = id_repro_females),
-            angle = 90, size = 2.6, colour = "grey30") +
-  geom_text(data = dplyr::filter(transitions, new_breeder %in% TRUE & Group == "OL"), aes(y = 1, label = id_repro_females),
-            angle = 90, size = 2.8, colour = "red3", fontface = "bold") +
-  geom_vline(data = transitions %>% 
-               dplyr::filter(Group == "OL") %>% 
-               dplyr::filter(transition %in% c("Monogamy → Polygamy", "Polygamy → Monogamy")), 
-             aes(xintercept = mid_date, colour = transition), linetype = "dashed", linewidth = 0.7) + 
-  scale_fill_manual(name = "Mating system", drop = FALSE,
-                    values = c("Monogamy" = "grey70", "Polygamy" = "darkorange2", "No breeding" = "white")) + 
-  scale_colour_manual(name = "Transition", drop = FALSE,
-                      values = c("Monogamy → Polygamy" = "red3", "Polygamy → Monogamy" = "dodgerblue3")) + 
-  scale_x_date(limits = range(transitions$mating_date) + c(-200, 200), date_breaks = "1 year", date_labels = "%Y") +
-  scale_y_continuous(breaks = 1:2, labels = c("Breeding\nfemales", "Mating\nsystem"), limits = c(0.3, 2.7)) +
-  labs(x = NULL, y = NULL) +
-  theme_minimal(base_size = 10) +
-  theme(axis.text.x = element_blank(), panel.grid = element_blank())
+transitions_plot = transitions %>% dplyr::mutate(Group_lab = factor(paste(UMMPs, Group, sep = " - ")))
+shifts = dplyr::filter(transitions_plot, transition %in% c("Monogamy - Polygamy", "Polygamy - Monogamy"))
+xl = range(transitions_plot$mating_date) + c(-200, 200)
 
-# Variables
-ggplot(transitions %>% 
-         dplyr::filter(Group == "OL") %>% 
-         dplyr::select(mating_date, run_id, ms, dplyr::all_of(c("age_mating_dom", "n_females", "n_floaters_M", "n_immigrants"))) %>%
-         tidyr::pivot_longer(dplyr::all_of(c("age_mating_dom", "n_females", "n_floaters_M", "n_immigrants")), names_to = "var", values_to = "value") %>%
-         dplyr::mutate(var = factor(var, 
-                                    levels = c("age_mating_dom", "n_females", "n_floaters_M", "n_immigrants"), 
-                                    labels = c("age_mating_dom", "n_females", "n_floaters_M", "n_immigrants"))) %>%
-         dplyr::filter(!is.na(value)),
-       aes(mating_date, value)) +
-  geom_line(aes(group = interaction(run_id, var)), colour = "grey40") +
-  geom_point(aes(fill = ms), shape = 21, size = 2.5) +
-  geom_vline(data = transitions %>% 
-               dplyr::filter(Group == "OL") %>% 
-               dplyr::filter(transition %in% c("Monogamy → Polygamy", "Polygamy → Monogamy")), 
-               aes(xintercept = mid_date, colour = transition), linetype = "dashed", linewidth = 0.7) + 
-  scale_fill_manual(name = "Mating system", drop = FALSE,
-                    values = c("Monogamy" = "grey70", "Polygamy" = "darkorange2", "No breeding" = "white")) + 
-  scale_colour_manual(name = "Transition", drop = FALSE,
-                      values = c("Monogamy → Polygamy" = "red3", "Polygamy → Monogamy" = "dodgerblue3")) + 
-  scale_x_date(limits = range(transitions$mating_date) + c(-200, 200), date_breaks = "1 year", date_labels = "%Y") +
-  facet_grid(var ~ ., scales = "free_y", switch = "y") +
-  labs(x = "Mating date", y = NULL) +
-  theme_minimal(base_size = 10) +
-  theme(strip.placement = "outside", strip.text.y.left = element_text(angle = 0, hjust = 1),
-          panel.grid.minor = element_blank())
+fill_ms = scale_fill_manual(name = "Mating system",
+                            values = c("Monogamy" = "grey70", "Polygamy" = "darkorange2", "No breeding" = "white"))
+col_tr  = scale_colour_manual(name = "Shift", values = c("Monogamy - Polygamy" = "red3", "Polygamy - Monogamy" = "dodgerblue3"))
+th = theme_minimal(base_size = 9) + theme(panel.grid.minor = element_blank())
+
+# Left: mating system (tiles) and breeding females (* = new breeder)
+p_ms = ggplot(transitions_plot, aes(mating_date)) +
+  geom_tile(aes(y = 2, fill = ms), width = 300, height = 0.8, colour = "black") +
+  geom_text(aes(y = 1, label = paste0(id_repro_females, ifelse(new_breeder %in% TRUE, " *", ""))), angle = 90, size = 2) +
+  geom_vline(data = shifts, aes(xintercept = mid_date, colour = transition), linetype = "dashed") +
+  fill_ms + col_tr +
+  scale_x_date(limits = xl, date_breaks = "2 years", date_labels = "%Y") +
+  scale_y_continuous(breaks = 1:2, labels = c("Breeders", "System"), limits = c(0.3, 2.7)) +
+  facet_grid(Group_lab ~ ., switch = "y", drop = FALSE) +
+  labs(x = NULL, y = NULL, title = "Mating system") + th +
+  theme(strip.placement = "outside", strip.text.y.left = element_text(angle = 0, hjust = 1))
+
+# Right: the variable through time (lines break at gaps)
+p_var = ggplot(dplyr::filter(transitions_plot, 
+                             !is.na(.data[["n_adults"]])), aes(mating_date, .data[["n_adults"]])) +
+  geom_line(aes(group = run_id), colour = "grey40") +
+  geom_point(aes(fill = ms), shape = 21, size = 2) +
+  geom_vline(data = shifts, aes(xintercept = mid_date, colour = transition), linetype = "dashed") +
+  fill_ms + col_tr +
+  scale_x_date(limits = xl, date_breaks = "2 years", date_labels = "%Y") +
+  facet_grid(Group_lab ~ ., scales = "free_y", drop = FALSE) +
+  labs(x = "Mating date", y = NULL, title = "N adults") + th +
+  theme(strip.text = element_blank())
+
+p_both = p_ms + p_var + plot_layout(widths = c(1, 1), guides = "collect")
+p_both
+
+# Boxplots
+plot_data = transitions_ok %>%
+  dplyr::select(-diff_age_mating_dom) %>% 
+  dplyr::select(
+    transition,
+    dplyr::starts_with("diff_")
+  ) %>%
+  tidyr::pivot_longer(
+    cols = -transition,
+    names_to = "variable",
+    values_to = "value"
+  ) %>%
+  tidyr::drop_na(transition, value) %>%
+  dplyr::mutate(
+    transition = factor(
+      transition,
+      levels = c(
+        "Monogamy - Monogamy",
+        "Monogamy - Polygamy",
+        "Polygamy - Polygamy",
+        "Polygamy - Monogamy"
+      ),
+      labels = c("M → M", "M → P", "P → P", "P → M")
+    )
+  )
+
+
+# Calculate sample sizes for each variable and transition
+n_labels = plot_data %>%
+  dplyr::group_by(variable, transition) %>%
+  dplyr::summarise(
+    n = dplyr::n(),
+    y_pos = max(value, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Add some vertical space above the maximum
+y_ranges = plot_data %>%
+  dplyr::group_by(variable) %>%
+  dplyr::summarise(
+    ymin = min(value, na.rm = TRUE),
+    ymax = max(value, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  dplyr::mutate(
+    offset = ifelse(ymax == ymin, 1, (ymax - ymin) * 0.12)
+  )
+
+n_labels = n_labels %>%
+  dplyr::left_join(y_ranges, by = "variable") %>%
+  dplyr::mutate(y_pos = ymax + offset)
+
+# Plot
+ggplot(
+  plot_data,
+  aes(x = transition, y = value, fill = transition)
+) +
+  geom_boxplot(
+    width = 0.6,
+    alpha = 0.6,
+    outlier.shape = NA
+  ) +
+  geom_jitter(
+    width = 0.12,
+    size = 1.8,
+    alpha = 0.7
+  ) +
+  geom_text(
+    data = n_labels,
+    aes(x = transition, y = y_pos, label = paste0("n=", n)),
+    inherit.aes = FALSE,
+    size = 3.2
+  ) +
+  facet_wrap(
+    ~ variable,
+    scales = "free_y",
+    ncol = 3
+  ) +
+  labs(
+    x = "Mating system transition",
+    y = "Change in predictor",
+    title = "Changes in group and patch characteristics",
+    subtitle = "Comparison across the four mating system transition categories"
+  ) +
+  theme_bw() +
+  theme(
+    legend.position = "none",
+    strip.background = element_rect(fill = "grey90"),
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 35, hjust = 1),
+    panel.grid.minor = element_blank()
+  )
+
+#### Models -----
+
+##### Transition to polygamy -----
+subset = transitions_ok %>% 
+  dplyr::filter(!is.na(trans_poly)) %>% 
+  dplyr::select(-trans_mono)
+colSums(is.na(subset))
+dplyr::count(subset, transition)
+
+###### Spatial and temporal structure ------
+### Test for random effects on MS
+b0 = glmmTMB(trans_poly ~ diff_n_glt_patch, data = subset, family = binomial, REML = TRUE)
+b1 = update(b0, . ~ . + (1 | Group), REML = TRUE)
+b2 = update(b0, . ~ . + (1 | UMMPs), REML = TRUE)
+b3 = update(b0, . ~ . + (1 | Season_start), REML = TRUE)
+b4 = update(b0, . ~ . + (1 | Group) + (1 | Season_start), REML = TRUE)
+
+mods_b = list(none = b0, 
+              Group = b1, 
+              UMMPs = b2, 
+              Year = b3, 
+              Group_Year = b4)
+
+# AICc, delta and weights
+MuMIn::model.sel(mods_b, rank = "AICc")
+
+# Likelihood-ratio tests for the random effects (conservative on the boundary)
+anova(b0, b1)
+
+# Fixed-effect stability across structures
+sapply(mods_b, function(m) round(fixef(m)$cond["diff_n_glt_patch"], 3))
+# Slopes are consistent
+
+# Residuals
+DHARMa::simulateResiduals(b0) %>%  plot()
+DHARMa::simulateResiduals(b1) %>%  plot()
+
+###### GLMMs -----
+mod0 = glm(trans_poly ~ 1, data = subset, family = binomial)
+mod1 = glm(trans_poly ~ diff_n_helpers + diff_sex_ratio + diff_n_floaters_M
+           + diff_n_glt_patch + diff_sex_ratio_patch + diff_n_groups_patch 
+           + n_immigrants_M + n_emigrants +
+           + dom_cross62 + new_breeder_imm, 
+           data = subset, family = binomial)
+# Backward elimination using AIC
+backward_model = step(mod1, direction = "backward")
+
+# Model comparison
+MuMIn::AICc(mod0, mod1, backward_model) %>% dplyr::arrange(AICc)
+
+# Summary
+summary(backward_model)
+
+# Validation
+performance::check_overdispersion(backward_model)
+performance::r2(backward_model)
