@@ -18,10 +18,12 @@ library(ggeffects)
 library(lme4)
 library(MuMIn)
 library(performance)
+library(VSURF)
 library(glmmTMB)
 library(nlme)
 library(glmm.hp)
 library(lubridate)
+library(StepReg)
 library(mclogit)
 # Sys.unsetenv("GITHUB_PAT")
 # Sys.unsetenv("GITHUB_TOKEN")
@@ -310,17 +312,11 @@ high_corr
 X_vif = data %>% 
   dplyr::select(n_repro_females,
                 age_mating_dom, 
-                n_adults, 
-                sex_ratio,
-                male_turnover,
-                n_immigrants_M,
-                n_emigrants,
-                n_floaters_M,
-                area_km2, 
-                enn_m,
+                n_immigrants_M, 
                 sex_ratio_patch,
-                lambda,
-                n_days_supp_food) %>%
+                dens_floaters_M,
+                n_floaters_M,
+                enn_m) %>%
   as.data.frame()
 vif.result = HH::vif(X_vif, y.name="n_repro_females")
 
@@ -384,6 +380,15 @@ ggplot() +
   theme(strip.background = element_rect(fill = "grey90", colour = NA),
         strip.text = element_text(face = "bold"), legend.position = "bottom")
 
+##### Status of females -----
+# Status of dominant females
+data %>% 
+  dplyr::distinct(id_dom_GLT, dom_fem_status) %>% 
+  dplyr::count(dom_fem_status)
+# Status of new breeders
+data %>% 
+  dplyr::distinct(new_breeder_ids, new_breeder_status) %>% 
+  dplyr::count(new_breeder_status)
 
 ##### Age of dominant females ----
 # Boxplot
@@ -2527,12 +2532,12 @@ transitions %>%
 
 # Mutate variables
 vars_lag = c("n_adults", "n_females", "n_males", "sex_ratio", "n_helpers",
-             "age_mating_dom", "n_floaters_M", "n_glt_patch", "n_groups_patch", "sex_ratio_patch", "lambda")
+             "age_mating_dom", "n_floaters_M", "dens_floaters_M", "n_glt_patch", "n_groups_patch", "sex_ratio_patch", "lambda")
 transitions = transitions %>%
   dplyr::select(Group, UMMPs, Season, Season_start, mating_date, ms, n_repro_females, id_repro_females, id_dom_GLT,
                 age_mating_dom, GS_total, n_adults, n_males, n_females, sex_ratio, n_helpers,
                 n_immigrants, n_immigrants_F, n_immigrants_M, n_emigrants, n_emigrants_F, n_emigrants_M,
-                adults_present, immigrants_ids, emigrants_ids, n_floaters_M, n_glt_patch,
+                adults_present, immigrants_ids, emigrants_ids, n_floaters_M, dens_floaters_M, n_glt_patch,
                 n_adult_M_patch, n_adult_F_patch, sex_ratio_patch, n_groups_patch, lambda, 
                 bias, bias_patch,
                 consecutive, run_id, immatures_present) %>%
@@ -2574,21 +2579,7 @@ transitions = transitions %>%
                                  TRUE ~ "No change"),
     bias_patch_flip = dplyr::case_when(prev_bias_patch == "male" & bias_patch == "female" ~ "Male to female bias",
                                        prev_bias_patch == "female" & bias_patch == "male" ~ "Female to male bias",
-                                 TRUE ~ "No change"),
-    # breeders that are in the immigrant list of the same season (NA if the number of immigrants is unknown)
-    n_imm_breeders = dplyr::if_else(is.na(n_immigrants), NA_integer_,
-                                    purrr::map2_int(strsplit(id_repro_females, ", "), strsplit(immigrants_ids, ", "),
-                                                    ~ if (anyNA(.x) || anyNA(.y)) NA_integer_ else length(intersect(.x, .y)))),
-    # immigrants that are not breeders
-    n_imm_other = n_immigrants - n_imm_breeders,
-    # THE NEW BREEDER IMMIGRATED (i.e., is in the immigrant list)
-    new_breeder_imm = purrr::pmap_lgl(list(id_repro_females, prev_ids, immigrants_ids, n_immigrants),
-                                      function(cur, prev, imm, n) {
-                                        if (anyNA(c(cur, prev, imm, n))) return(NA)
-                                        if (n > 0 && imm == "No immigrants") return(NA)
-                                        nb = setdiff(strsplit(cur, ", ")[[1]], strsplit(prev, ", ")[[1]])
-                                        length(nb) > 0 && any(nb %in% strsplit(imm, ", ")[[1]])
-                                      }))
+                                 TRUE ~ "No change"))
 
 # An example
 transitions %>% 
@@ -2601,25 +2592,22 @@ transitions %>%
   dplyr::arrange(Season_start)
 
 # New variables
-example = transitions %>% 
+transitions %>% 
   dplyr::filter(Group == "OL") %>% 
   dplyr::select(Season_start,
                 adults_present,
                 id_repro_females,
                 id_dom_GLT,
                 immigrants_ids,
-                n_imm_breeders,
-                n_imm_other,
-                new_breeder,
-                new_breeder_imm,
                 dom_cross62
                 ) %>% 
   dplyr::arrange(Season_start)
 
-### Remove NA transitions (i.e., keep CONSECUTIVE ONES)
-# And remove "no breeding" transitions
+### Filter data
 transitions_ok = transitions %>% 
+  # Remove NA transitions (i.e., keep CONSECUTIVE ONES)
   dplyr::filter(!is.na(transition)) %>% 
+  # And remove "no breeding" transitions
   dplyr::filter(ms != "No breeding" & prev_ms != "No breeding") %>% 
   dplyr::relocate(Group, UMMPs, Season, Season_start, mating_date,
                   ms, transition)
@@ -2627,7 +2615,9 @@ transitions_ok = transitions %>%
 #### Data exploration -----
 
 ##### Missing values -----
-colSums(is.na(transitions_ok))
+transitions_ok %>% 
+  dplyr::summarise_all(~(sum(is.na(.)))) %>%
+  select_if(. > 0)
 
 ##### Sampling effort ----
 # Summary
@@ -2667,6 +2657,11 @@ transitions_ok %>%
     transition,
     n_immigrants_M,
     n_emigrants,
+    age_mating_dom,
+    n_floaters_M,
+    dens_floaters_M,
+    n_glt_patch,
+    sex_ratio_patch,
     dplyr::starts_with("diff_")
   ) %>%
   tidyr::pivot_longer(
@@ -2709,7 +2704,8 @@ transitions_ok %>%
     )
   }) %>%
   dplyr::ungroup() %>%
-  dplyr::mutate(p_anova = round(p_anova, 4)) 
+  dplyr::mutate(p_anova = round(p_anova, 4))  %>% 
+  dplyr::arrange(p_anova)
 
 # Transition to polygamy
 transitions_ok %>%
@@ -2717,6 +2713,11 @@ transitions_ok %>%
   dplyr::select(trans_poly,
                 n_immigrants_M,
                 n_emigrants,
+                age_mating_dom,
+                n_floaters_M,
+                dens_floaters_M,
+                n_glt_patch,
+                sex_ratio_patch,
                 dplyr::starts_with("diff_")) %>%
   tidyr::pivot_longer(-trans_poly, names_to = "variable", values_to = "value") %>%
   dplyr::filter(!is.na(value)) %>%
@@ -2738,6 +2739,11 @@ transitions_ok %>%
   dplyr::select(trans_mono, 
                 n_immigrants_M,
                 n_emigrants,
+                age_mating_dom,
+                n_floaters_M,
+                dens_floaters_M,
+                n_glt_patch,
+                sex_ratio_patch,
                 dplyr::starts_with("diff_")) %>%
   tidyr::pivot_longer(-trans_mono, names_to = "variable", values_to = "value") %>%
   dplyr::filter(!is.na(value)) %>%
@@ -2752,6 +2758,12 @@ transitions_ok %>%
                         error = function(e) NA_real_),
     .groups = "drop") %>%
   dplyr::arrange(p_wilcox)
+
+##### Table ------
+table(transitions_ok$dom_cross62, transitions_ok$transition)
+table(transitions_ok$bias_flip, transitions_ok$transition)
+table(transitions_ok$bias_patch_flip, transitions_ok$transition)
+table(transitions_ok$new_breeder, transitions_ok$transition)
 
 ##### Plots -----
 # Transitions of one group
@@ -2778,14 +2790,15 @@ p_ms = ggplot(transitions_plot, aes(mating_date)) +
 
 # Right: the variable through time (lines break at gaps)
 p_var = ggplot(dplyr::filter(transitions_plot, 
-                             !is.na(.data[["n_adults"]])), aes(mating_date, .data[["n_adults"]])) +
+                             !is.na(.data[["n_glt_patch"]])), 
+               aes(mating_date, .data[["n_glt_patch"]])) +
   geom_line(aes(group = run_id), colour = "grey40") +
   geom_point(aes(fill = ms), shape = 21, size = 2) +
   geom_vline(data = shifts, aes(xintercept = mid_date, colour = transition), linetype = "dashed") +
   fill_ms + col_tr +
   scale_x_date(limits = xl, date_breaks = "2 years", date_labels = "%Y") +
   facet_grid(Group_lab ~ ., scales = "free_y", drop = FALSE) +
-  labs(x = "Mating date", y = NULL, title = "N adults") + th +
+  labs(x = "Mating date", y = NULL, title = "Nb. GLTs in patch") + th +
   theme(strip.text = element_blank())
 
 p_both = p_ms + p_var + plot_layout(widths = c(1, 1), guides = "collect")
@@ -2796,6 +2809,9 @@ plot_data = transitions_ok %>%
   dplyr::select(-diff_age_mating_dom) %>% 
   dplyr::select(
     transition,
+    age_mating_dom,
+    n_immigrants_M,
+    n_emigrants,
     dplyr::starts_with("diff_")
   ) %>%
   tidyr::pivot_longer(
@@ -2871,7 +2887,7 @@ ggplot(
   ) +
   labs(
     x = "Mating system transition",
-    y = "Change in predictor",
+    y = "Predictor",
     title = "Changes in group and patch characteristics",
     subtitle = "Comparison across the four mating system transition categories"
   ) +
@@ -2884,14 +2900,147 @@ ggplot(
     panel.grid.minor = element_blank()
   )
 
+##### Outliers: Cleveland dotplot + boxplot ----
+# Following Zuur et al. (2010)
+vars_x = c("age_mating_dom", "n_immigrants_M", "n_emigrants",
+           "diff_n_floaters_M", "diff_n_glt_patch", "diff_sex_ratio_patch")
+long = transitions_ok %>% dplyr::mutate(order = dplyr::row_number()) %>%
+  dplyr::select(order, transition, dplyr::all_of(vars_x)) %>%
+  tidyr::pivot_longer(dplyr::all_of(vars_x), names_to = "variable", values_to = "value") %>%
+  dplyr::filter(!is.na(value))
+
+# CLEVELAND PLOT: identify outliers
+ggplot(long, aes(value, order, colour = transition)) +
+  geom_point(size = 1.6, alpha = 0.7) +
+  facet_wrap(~ variable, scales = "free_x") +
+  labs(x = "Value of the variable", y = "Order of the data", colour = NULL) + theme_classic()
+
+# BOXPLOT: identify outliers
+ggplot(long, aes(x = "", y = value)) +
+  geom_boxplot(outlier.colour = "red3", width = 0.5) +
+  facet_wrap(~ variable, scales = "free_y") + labs(x = NULL, y = "Value") + theme_classic()
+
+##### Interactions ----
+# Age of dominant females and male floaters
+int = transitions_ok %>% 
+  # OUTLIERS
+  dplyr::filter(abs(diff_n_floaters_M) < 5) %>% 
+  dplyr::filter(!is.na(age_mating_dom), !is.na(diff_n_floaters_M)) %>%
+  dplyr::mutate(
+    age_mating_dom_class = factor(dplyr::case_when(
+      age_mating_dom <= 70 ~ "<=70",
+      age_mating_dom > 70 ~ ">70",
+      TRUE ~ NA), 
+      levels = c("<=70", ">70")))
+
+int %>% dplyr::count(age_mating_dom_class, trans_poly)
+
+# PLOT
+ggplot(int, aes(diff_n_floaters_M, trans_poly)) +
+  geom_jitter(height = 0.04, width = 0.5, alpha = 0.5) +
+  geom_smooth(method = "glm", method.args = list(family = binomial), colour = "darkorange2") +
+  facet_wrap(~ age_mating_dom_class) + 
+  labs(y = "P(polygamy)") + theme_classic()
+
+# Formal check
+m_add = glm(trans_poly ~ age_mating_dom + diff_n_floaters_M, data = int, family = binomial)
+m_int = glm(trans_poly ~ age_mating_dom * diff_n_floaters_M, data = int, family = binomial)
+anova(m_add, m_int, test = "LRT")
+AIC(m_add, m_int)
+
 #### Models -----
 
 ##### Transition to polygamy -----
 subset = transitions_ok %>% 
   dplyr::filter(!is.na(trans_poly)) %>% 
-  dplyr::select(-trans_mono)
-colSums(is.na(subset))
-dplyr::count(subset, transition)
+  dplyr::select(trans_poly,
+                n_repro_females,
+                age_mating_dom,
+                dom_cross62,
+                n_immigrants_M,
+                n_emigrants,
+                n_floaters_M,
+                diff_n_floaters_M,
+                n_glt_patch,
+                diff_n_glt_patch,
+                n_helpers,
+                diff_n_helpers,
+                sex_ratio_patch,
+                diff_sex_ratio_patch,
+                Season_start,
+                Group,
+                UMMPs) %>% 
+  na.omit()
+subset %>% 
+  dplyr::summarise_all(~(sum(is.na(.)))) %>%
+  select_if(. > 0)
+dplyr::count(subset, trans_poly)
+
+###### Correlations and VIF ----
+### Pearson
+X = subset %>% 
+  dplyr::select(n_repro_females,
+                age_mating_dom, 
+                n_immigrants_M,
+                n_emigrants,
+                n_floaters_M,
+                diff_n_floaters_M,
+                n_glt_patch,
+                diff_n_glt_patch,
+                n_helpers,
+                diff_n_helpers,
+                sex_ratio_patch,
+                diff_sex_ratio_patch)
+cor_mat = cor(X, use = "pairwise.complete.obs", method = "pearson")
+cor_mat
+
+# Identify strong correlations
+high_corr = cor_mat %>%
+  as.data.frame() %>%
+  tibble::rownames_to_column("var1") %>%
+  tidyr::pivot_longer(-var1,names_to = "var2",values_to = "r") %>%
+  dplyr::filter(var1 < var2, 
+                abs(r) > 0.5) %>%
+  dplyr::arrange(desc(abs(r)))
+
+high_corr
+
+### VIF
+X_vif = subset %>% 
+  dplyr::select(n_repro_females,
+                age_mating_dom, 
+                n_immigrants_M,
+                n_emigrants,
+                diff_n_floaters_M,
+                diff_n_glt_patch,
+                sex_ratio_patch,
+                diff_sex_ratio_patch) %>%
+  as.data.frame()
+vif.result = HH::vif(X_vif, y.name="n_repro_females")
+
+# VIF(i) = 1/(1-Ri²) (where Ri² is the R² gotten from the regression of predictor i regarding other predictors)
+# If Ri² is close to 1, it means that the variable i is well explained by the linear combination of other variables ; hence the variable i is redundant in the model 
+# The more Ri² is close to 1, the more VIF increases (+Inf)
+# Thus, the higher the VIF, the stronger the collinearity of i is with other variables (ie the information of i is already contained by others)
+# Check VIF > 2.5
+vif.result[vif.result > 2.5]
+
+###### Random forests -----
+data = subset %>% 
+  dplyr::select(-n_repro_females)
+rf = VSURF(trans_poly ~ ., data = data, parallel = TRUE) # Can be long
+# Step 1: Preliminary elimination and ranking
+# Step 2: Variable selection (for interpretation and for prediction)
+
+summary(rf)
+plot(rf, step = "thres") # variable importance associated with each of the explanatory variables.
+order = c(2:16) # reorder the output variables of the procedure (the index (e.g., 9) is the same index in the original dataframe) 
+order[rf$varselect.thres] # the variables of negative importance are eliminated (not in the list)
+order[rf$varselect.interp] # the interpretation procedure leads to select the model with X variables, which contains all of the most important variables
+order[rf$varselect.pred] # the prediction step
+colnames(data)[order[rf$varselect.thres]]
+colnames(data)[order[rf$varselect.interp]]
+colnames(data)[order[rf$varselect.pred]]
 
 ###### Spatial and temporal structure ------
 ### Test for random effects on MS
@@ -2923,20 +3072,50 @@ DHARMa::simulateResiduals(b1) %>%  plot()
 
 ###### GLMMs -----
 mod0 = glm(trans_poly ~ 1, data = subset, family = binomial)
-mod1 = glm(trans_poly ~ diff_n_helpers + diff_sex_ratio + diff_n_floaters_M
-           + diff_n_glt_patch + diff_sex_ratio_patch + diff_n_groups_patch 
-           + n_immigrants_M + n_emigrants +
-           + dom_cross62 + new_breeder_imm, 
+mod1 = glm(trans_poly ~ age_mating_dom + n_immigrants_M + n_emigrants +
+             diff_n_floaters_M + diff_n_glt_patch + sex_ratio_patch + diff_sex_ratio_patch +
+             age_mating_dom * diff_n_floaters_M, 
            data = subset, family = binomial)
-# Backward elimination using AIC
-backward_model = step(mod1, direction = "backward")
+mod2 = glm(trans_poly ~ age_mating_dom + n_immigrants_M + n_emigrants +
+             diff_n_floaters_M + diff_n_glt_patch + sex_ratio_patch + diff_sex_ratio_patch, 
+           data = subset, family = binomial)
+mod3 = glm(trans_poly ~ age_mating_dom + diff_n_glt_patch + 
+             age_mating_dom * diff_n_glt_patch, 
+           data = subset, family = binomial)
+mod4 = glm(trans_poly ~ age_mating_dom + diff_n_glt_patch, 
+           data = subset, family = binomial)
+mod5 = glm(trans_poly ~ age_mating_dom, 
+           data = subset, family = binomial)
+mod6 = glm(trans_poly ~ age_mating_dom + diff_n_glt_patch + sex_ratio_patch + diff_n_floaters_M +
+             age_mating_dom:diff_n_floaters_M, 
+           data = subset, family = binomial)
+
+### STEPWISE SELECTION
+# Using MASS
+mod_mass = MASS::stepAIC(mod2, direction = "both", k = 2)
+
+# Using StepReg
+backward_model2 = StepReg::stepwise(formula = trans_poly ~ age_mating_dom + n_immigrants_M + n_emigrants +
+                                     diff_n_floaters_M + diff_n_glt_patch + sex_ratio_patch + diff_sex_ratio_patch, 
+                                   data = subset,
+                                   type = "logit",
+                                   strategy = "bidirection",
+                                   metric = c("AIC","AICc"))
+plot(backward_model, strategy = "bidirection", process = "detail")
+# The (+)1 refers to original model with intercept being added, (+) indicates variables being added to the model while (-) means variables being removed from the model.
+summary(backward_model$bidirection$AICc)
+mod_stepreg = glm(trans_poly ~ diff_n_glt_patch , 
+           data = subset, family = binomial)
 
 # Model comparison
-MuMIn::AICc(mod0, mod1, backward_model) %>% dplyr::arrange(AICc)
+MuMIn::AICc(mod0, mod1, mod2, mod3, mod4, mod5, mod6,
+            mod_mass, mod_stepreg) %>% dplyr::arrange(AICc)
 
 # Summary
-summary(backward_model)
+summary(mod_mass)
+boxplot(subset$sex_ratio_patch ~ subset$trans_poly)
+boxplot(subset$diff_n_glt_patch ~ subset$trans_poly)
 
 # Validation
-performance::check_overdispersion(backward_model)
-performance::r2(backward_model)
+performance::check_overdispersion(mod_mass)
+performance::r2(mod_mass)

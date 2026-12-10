@@ -637,6 +637,9 @@ litter_vars = c("n_infants", "n_in_males", "n_in_females", "n_in_sex_unknown", "
 # Portuguese month abbreviations used in reprod
 pt_months = c(JAN = 1, FEV = 2, MAR = 3, ABR = 4, MAI = 5, JUN = 6,
               JUL = 7, AGO = 8, SET = 9, OUT = 10, NOV = 11, DEZ = 12)
+### FOR THE FEMALE STATUS
+natal_max_age_months = 12  # first record in the group at <= N months of age (birth date) -> natal
+min_prior_dates = 2 # group monitored on >= N dates before the first record of a non-natal female -> immigrant
 
 #### Helpers ------
 mode_ok = function(x) { # most frequent non-NA value
@@ -1341,39 +1344,6 @@ repro_events = repro_events %>%
   # Remove one problematic ro
   dplyr::filter(!(Year == 1999 & Group %in% "AP" & GLT %in% "ST6"))
 
-##### FEMALE STATUS IN THE GROUP ----
-# Join the female status in the group
-stays_grp = stays %>%
-  dplyr::filter(stay_type == "group") %>%
-  dplyr::transmute(Group, GLT = stringr::str_squish(GLT), 
-                   stay_start = start, 
-                   stay_end = end, 
-                   status_in_grp)
-
-repro_events = repro_events %>% dplyr::mutate(ev_id = dplyr::row_number())
-
-grp_status = repro_events %>%
-  dplyr::select(ev_id, Group, GLT, repro_date, repro_date) %>%
-  dplyr::inner_join(stays_grp,
-                    by = dplyr::join_by(Group, GLT, repro_date >= stay_start, repro_date <= stay_end),
-                    relationship = "many-to-many") %>%
-  dplyr::group_by(ev_id) %>%
-  dplyr::summarise(status_in_grp = paste(sort(unique(status_in_grp)), collapse = "/"), .groups = "drop")
-
-repro_events = repro_events %>%
-  dplyr::left_join(grp_status, by = "ev_id", relationship = "one-to-one") %>%
-  dplyr::select(-ev_id)
-
-### CORRECT THE STATUS IN GRP
-repro_events = repro_events %>% 
-  dplyr::mutate(
-    status_in_grp = dplyr::case_when(
-      GLT == "JG3" & Group == "AX2" ~ "founder",
-      GLT == "MA9" & Group == "RV"  ~ "unknown",
-      GLT == "PT4" & Group == "AT" ~ "immigrant",
-      is.na(status_in_grp)  ~ "unknown",
-      TRUE ~ status_in_grp))
-
 
 ##### BIRTH DATE AND AGE AT MATING OF THE FEMALES -----
 # Birth date of each individual
@@ -1448,6 +1418,86 @@ repro_events = repro_events %>%
 
 # Checks
 sum(is.na(repro_events$age_mating_months[!repro_events$GLT %in% bad])) # identified females still without age
+
+##### FEMALE ORIGIN IN THE GROUP -----
+# Status = natal / immigrant / unknown
+stopifnot(inherits(stays$start, c("Date", "POSIXct")))
+
+# all monitoring dates of each group
+grp_dates_all = obs %>% 
+  dplyr::distinct(Group, DateObs)
+
+# Reproductive female birth dates
+fem_grp = repro_events %>%
+  dplyr::filter(!is.na(GLT), !GLT %in% bad) %>%
+  dplyr::group_by(Group, GLT) %>%
+  dplyr::summarise(female_birth_date = dplyr::first(female_birth_date[!is.na(female_birth_date)], default = as.Date(NA)),
+                   .groups = "drop")
+
+# Selection of stays data
+stays_f = stays %>%
+  dplyr::transmute(GLT = stringr::str_squish(GLT), 
+                   stay_type, 
+                   stay_group = Group,
+                   start = as.Date(start), 
+                   natal_group)
+
+# Origin of reproductive females
+fem_origin = fem_grp %>%
+  # Join stays
+  dplyr::left_join(stays_f, by = "GLT", relationship = "many-to-many") %>%
+  # BY FEMALE AND GROUP
+  dplyr::group_by(Group, GLT, female_birth_date) %>%
+  dplyr::summarise(
+    natal_group = dplyr::first(natal_group),
+    # first record of the female in THIS group
+    first_in_grp = if (any(stay_type %in% "group" & stay_group %in% Group)) min(start[stay_type %in% "group" & stay_group %in% Group]) else as.Date(NA),
+    # first record of the GLT
+    first_ever = if (all(is.na(start))) as.Date(NA) else min(start, na.rm = TRUE),
+    # first grp when the GLT was first recorded
+    first_ever_grp = if (all(is.na(start))) NA_character_ else stay_group[which.min(start)],
+    # recorded in another group or as a satellite BEFORE her first record in this group
+    prior_elsewhere = !is.na(first_in_grp) &&
+      any(start < first_in_grp & (stay_type %in% "satellite" | (stay_type %in% "group" & !stay_group %in% Group)), na.rm = TRUE),
+    .groups = "drop")
+
+# Number of monitoring dates of the group BEFORE the first record of the female in it
+n_prior = fem_origin %>%
+  dplyr::filter(!is.na(first_in_grp)) %>%
+  dplyr::distinct(Group, first_in_grp) %>%
+  dplyr::inner_join(grp_dates_all, by = dplyr::join_by(Group, first_in_grp > DateObs)) %>%
+  dplyr::count(Group, first_in_grp, name = "n_prior_dates")
+
+fem_origin = fem_origin %>%
+  dplyr::left_join(n_prior, by = c("Group", "first_in_grp")) %>%
+  dplyr::mutate(
+    n_prior_dates = dplyr::coalesce(n_prior_dates, 0L),
+    # Age in months when first recorded
+    age_first_months = as.numeric(first_ever - female_birth_date) / 30.4,
+    # IF the first grp and the individual is less than < N months -> natal grp
+    natal_by_age = dplyr::coalesce(first_ever_grp == Group, FALSE) &
+      dplyr::coalesce(dplyr::between(age_first_months, -1, natal_max_age_months), FALSE),
+    fem_status = dplyr::case_when(
+      dplyr::coalesce(natal_group == Group, FALSE) | natal_by_age ~ "natal",
+      !is.na(natal_group) ~ "immigrant", # natal group known and different
+      prior_elsewhere ~ "immigrant", # seen elsewhere / as satellite before
+      n_prior_dates >= min_prior_dates ~ "immigrant", # the group did not include her in previous records
+      TRUE ~ "unknown"),
+    # Manual corrections
+    fem_status = dplyr::case_when(
+      GLT == "JG3" & Group == "AX2" ~ "immigrant",
+      GLT == "MA9" & Group == "RV"  ~ "immigrant",
+      GLT == "PT4" & Group == "AT"  ~ "immigrant",
+      GLT == "OL1" & Group == "OL"  ~ "natal",
+      TRUE ~ fem_status))
+
+repro_events = repro_events %>%
+  dplyr::left_join(dplyr::select(fem_origin, Group, GLT, fem_status),
+                   by = c("Group", "GLT"), relationship = "many-to-one") %>%
+  dplyr::mutate(fem_status = dplyr::coalesce(fem_status, "unknown"))   # unidentified females ("?")
+
+# Checks
+dplyr::count(fem_origin, fem_status)
 
 ##### COMPLETE STATUS -----
 max_status_gap = 5 # a status is borrowed from another row of the same female only within N years
@@ -1596,11 +1646,14 @@ events_gs = repro_events %>%
     n_dom = dplyr::n_distinct(GLT[Status %in% "ALF"]),
     n_sub = dplyr::n_distinct(GLT[!is.na(Status) & Status != "ALF"]),
     n_status_unknown = dplyr::n_distinct(GLT[is.na(Status)]),
-    n_repro_natal = dplyr::n_distinct(GLT[status_in_grp %in% "natal"]),
-    status_in_grp = dplyr::na_if(paste(sort(unique(stats::na.omit(status_in_grp))), collapse = "/"), ""),
+    n_repro_natal = dplyr::n_distinct(GLT[fem_status %in% "natal"]),
     
     # Dominant: the ALF female(s); if there is no ALF and ONE female with unknown status, she is considered the dominant
     dom_assumed = n_dom == 0 & n_status_unknown == 1,
+    # Status of the dominant female: the ALF female, or the lone breeder of unknown rank
+    dom_fem_status = {
+      s = if (dom_assumed) fem_status[is.na(Status)] else fem_status[Status %in% "ALF"]
+      if (length(s) == 0) NA_character_ else paste(sort(unique(s)), collapse = "/")},
     age_mating_dom = {
       a = if (dom_assumed) age_mating_months[is.na(Status)] else age_mating_months[Status %in% "ALF"]
       if (all(is.na(a))) NA_real_ else round(mean(a, na.rm = TRUE), 1)},
@@ -1688,6 +1741,54 @@ gs %>% dplyr::filter(!is.na(ref_date_list), ref_date_list != as.Date(ref_date)) 
 # REMOVE NAs
 gs = gs %>% 
   dplyr::filter(!is.na(ref_compo))
+
+##### 1e. New breeders and their origin ------
+# A breeder counts as new only if the previous consecutive season is known and all its breeders are identified
+new_breeders = function(cur_ids, cur_st, prev_ids) {
+  # Create an empty table
+  na_out = tibble::tibble(n_new_breeders = NA_integer_, new_breeder_ids = NA_character_, new_breeder_status = NA_character_)
+  # not determined: no previous consecutive season, no breeder in it, or an unidentified ("?") breeder in it
+  if (is.null(prev_ids) || length(prev_ids) == 0 || any(prev_ids %in% bad)) return(na_out)
+  if (is.null(cur_ids)) cur_ids = character(0)
+  if (is.null(cur_st)) cur_st = character(0)
+  # identified
+  cur_known = cur_ids[!cur_ids %in% bad]
+  new_id = setdiff(cur_known, prev_ids) # identified females that did not breed in t-1
+  hidden = length(setdiff(prev_ids, cur_known)) # t-1 breeders not named in t: they may be behind a "?"
+  new_unk = max(sum(cur_ids %in% bad) - hidden, 0) # "?" breeders that cannot be a t-1 breeder
+  st = c(cur_st[match(new_id, cur_ids)], rep("unknown", new_unk))
+  tibble::tibble(n_new_breeders = length(st),
+                 new_breeder_ids = if (length(st) == 0) NA_character_ else paste(c(new_id, rep("?", new_unk)), collapse = ", "),
+                 new_breeder_status = if (length(st) == 0) NA_character_ else paste(sort(unique(st)), collapse = "/"))
+}
+
+# Breeders of each group x season
+br = repro_events %>%
+  dplyr::filter(!is.na(GLT)) %>%
+  # Index to keep track of the chronology
+  dplyr::mutate(idx = 2 * Season_start + dplyr::if_else(season_type == "wet", 1, 0)) %>%
+  dplyr::distinct(Group, idx, GLT, fem_status) %>%
+  dplyr::group_by(Group, idx) %>%
+  dplyr::summarise(ids = list(GLT), 
+                   st = list(fem_status), 
+                   .groups = "drop")
+
+# Previous CONSECUTIVE row of the group
+nb = gs %>%
+  dplyr::mutate(idx = 2 * Season_start + dplyr::if_else(season_type == "wet", 1, 0)) %>%
+  dplyr::arrange(Group, idx) %>%
+  dplyr::group_by(Group) %>%
+  # Previous row (without gap, i.e., 1999-2005 are not consecutive)
+  dplyr::mutate(prev_idx = dplyr::if_else(idx - dplyr::lag(idx) <= 2, dplyr::lag(idx), NA_real_)) %>%
+  dplyr::ungroup() %>%
+  dplyr::select(row_id, Group, idx, prev_idx) %>%
+  dplyr::left_join(dplyr::rename(br, cur_ids = ids, cur_st = st), by = c("Group", "idx")) %>%
+  dplyr::left_join(dplyr::select(br, Group, prev_idx = idx, prev_ids = ids), by = c("Group", "prev_idx")) %>%
+  dplyr::mutate(res = purrr::pmap(list(cur_ids, cur_st, prev_ids), new_breeders)) %>%
+  tidyr::unnest(res) %>%
+  dplyr::select(row_id, n_new_breeders, new_breeder_ids, new_breeder_status)
+
+gs = gs %>% dplyr::left_join(nb, by = "row_id", relationship = "one-to-one")
 
 #### 2. Group composition at the reference dates ------
 # For each group x season, the composition is the one recorded on ref_compo (see ref_tbl).
@@ -1989,7 +2090,7 @@ repro_final = gs %>%
                     "litter_prop_males", "litter_surv_1y", "first_birth", "id_infants")),
     dplyr::any_of(c("n_repro_females", "id_repro_females", "id_dom_GLT", "n_dom", "n_sub", "n_status_unknown",
                     "age_mating_dom", "age_mating_sub", "age_diff_sub_dom")),
-    dplyr::any_of(c("n_repro_natal", "status_in_grp")),
+    dplyr::any_of(c("n_repro_natal", "dom_fem_status", "n_new_breeders", "new_breeder_ids", "new_breeder_status")),
     # composition, immigrants, emigrants, floaters
     dplyr::any_of(c("compo_date",
                     "GS_total", "n_adults", "n_immatures", "n_males", "n_females", "sex_ratio",
@@ -2029,7 +2130,7 @@ repro_final = repro_final %>%
 #### 8. Export ------
 # Female-level: one row = one reproductive event of a female
 repro_females_export = repro_events %>%
-  dplyr::select(Group, Season, season_type, Season_start, Year, GLT, Status, status_in_grp,
+  dplyr::select(Group, Season, season_type, Season_start, Year, GLT, Status, fem_status,
                 female_birth_date, age_mating_months, birth_date, repro_date,
                 dplyr::all_of(litter_vars), id_infants, season_assumed) %>%
   dplyr::arrange(Group, Season_start, season_type, GLT)
